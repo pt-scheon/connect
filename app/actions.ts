@@ -16,7 +16,8 @@ import { addCollege, collegeById, collegeForEmail, isMember } from "@/lib/colleg
 import { domainOf, isEmail, isPublicMail, slugify } from "@/lib/domains";
 import { notify, logUpdate, allow, deviceName } from "@/lib/notify";
 import { CONSENT_COOKIE, CONSENT_DAYS } from "@/lib/consent";
-import { systemLine } from "@/lib/teamchat";
+import { deleteMessage, forgetTeamChat, releaseReportedFile, systemLine } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
 import { dropFromCall, forgetTeamspace } from "@/lib/teamspace";
 import { forgetNameInLines } from "@/lib/actors";
 import { resumeFacts, writeResume } from "@/lib/resume";
@@ -1142,8 +1143,15 @@ export async function closeReport(fd: FormData) {
   const result = s("result") === "upheld" ? "upheld" : "dismissed";
   const r = get("SELECT * FROM reports WHERE id=? AND college_id=? AND open=1", n("report"), me.college_id);
   if (!r) fail("That report is already closed.");
+  // A reported team chat message can be removed from the chat; it then shows "removed by a college admin".
+  let removedFrom = 0;
   db.transaction(() => {
     run("UPDATE reports SET open=0, result=? WHERE id=?", result, r.id);
+    if (r.kind === "team_message" && result === "upheld" && s("revoke") === "remove") {
+      let project = 0;
+      try { project = Number(JSON.parse(r.snapshot ?? "null")?.project) || 0; } catch { project = 0; }
+      if (project && get("SELECT 1 FROM projects WHERE id=? AND college_id=?", project, me.college_id) && !deleteMessage(project, me.id, r.target_id, "admin")) removedFrom = project;
+    }
     // Upholding can also take back what the cheating earned: the person's vouches, or a project's split.
     const revoke = s("revoke");
     if (result === "upheld" && ((revoke === "vouches" && r.kind === "user") || (revoke === "split" && r.kind === "project")))
@@ -1161,6 +1169,8 @@ export async function closeReport(fd: FormData) {
       }
     }
   })();
+  if (removedFrom) publishTeam(removedFrom);
+  if (r.kind === "team_message" && r.file_key) releaseReportedFile(r.file_key);
   done(back, result === "upheld" ? "Report upheld." : "Report dismissed.");
 }
 
@@ -1328,10 +1338,8 @@ export async function deleteAccount(fd: FormData) {
     // Their conversations go too, attachments included.
     for (const f of all("SELECT file_key FROM messages WHERE (from_id=? OR to_id=?) AND file_key IS NOT NULL", me.id, me.id)) removeFile(f.file_key);
     run("DELETE FROM messages WHERE from_id=? OR to_id=?", me.id, me.id);
-    // And what they wrote in team chats, photos included.
-    for (const f of all("SELECT file_key FROM team_messages WHERE user_id=? AND file_key IS NOT NULL", me.id)) removeFile(f.file_key);
-    run("DELETE FROM team_messages WHERE user_id=?", me.id);
-    run("DELETE FROM team_reads WHERE user_id=?", me.id);
+    // And what they wrote in team chats, files included, with its reactions and mentions, and their chat settings.
+    forgetTeamChat(me.id);
     forgetTeamspace(me.id);
   })();
   await clearSession();

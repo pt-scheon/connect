@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { markNoteImportant, newNote, openNote, saveNote, teamNotes, trashNote, type Note, type NoteHead } from "@/app/team-actions";
+import { markNoteImportant, newNote, openNote, saveNote, shareToTeamChat, teamNotes, trashNote, type Note, type NoteHead } from "@/app/team-actions";
 
 /* The team's notes, made to feel like Notion: pages with an icon and a title, built from blocks. Type "/" for the
    block menu, or markdown shortcuts ("# ", "- ", "1. ", "[] ", "> ", "```", "---"). Enter and Backspace move between
@@ -238,6 +238,8 @@ function NoteEditor({ project, initial, onMeta, onGone }: { project: number; ini
         <button type="button" className={`note-star ${important ? "on" : ""}`} onClick={() => void setImportantOn(!important)} aria-pressed={important} title={important ? "Important: shown first" : "Mark as important"}>
           {important ? "★ Important" : "☆ Mark important"}
         </button>
+        <button type="button" className="linkbtn small" title="Post this page in the team chat, as a card"
+          onClick={async () => { try { const r = await shareToTeamChat(project, "note", initial.id); setStatus("error" in r ? r.error : "Shared in the team chat"); } catch { setStatus("Could not share it. Check your connection."); } }}>Share in chat</button>
         <button type="button" className="linkbtn small note-del" onClick={() => void del()}>Delete</button>
       </div>
       {conflict && (

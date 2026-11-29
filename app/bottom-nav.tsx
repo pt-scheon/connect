@@ -27,12 +27,13 @@ export function BottomNav({ me, dms: firstDms, unread: firstUnread }: { me: numb
   return (
     <nav className="bottom-nav" aria-label="Main">
       {items.map(([key, href, label, count, on]) => (
-        <Go signedIn key={key} href={href} aria-current={on ? "page" : undefined} aria-label={count ? `${label}, ${count} unread` : label}>
+        <Go signedIn key={key} href={href} aria-current={on ? "page" : undefined}>
           <span className="bn-icon">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[key]}</svg>
-            {count > 0 && <b>{count > 9 ? "9+" : count}</b>}
+            {count > 0 && <b aria-hidden="true">{count > 9 ? "9+" : count}</b>}
           </span>
           <span className="bn-label">{label}</span>
+          {count > 0 && <span className="sr-only">, {count} unread</span>}
         </Go>
       ))}
     </nav>

@@ -7,6 +7,7 @@ import { auditable } from "@/lib/audits";
 import * as A from "@/app/actions";
 import { F, Who } from "@/app/ui";
 import { CollegeOverview } from "./overview";
+import { ReportedMessage } from "./reported-message";
 
 export const metadata = { title: "Admin" };
 
@@ -129,7 +130,7 @@ export default async function Admin() {
           <h2>Reports</h2>
           <span className="small muted">Uphold a report when it was right: it lowers that person&apos;s credibility for a while. Dismiss it when it was not.</span>
           {reports.length === 0 && <span className="muted">No open reports.</span>}
-          {reports.map((r) => (
+          {reports.map((r) => r.kind === "team_message" ? <ReportedMessage key={r.id} r={r} /> : (
             <div key={r.id} className="stack tight">
               <span><Link href={hrefOf(r)}>{label(r) ?? "Removed"}</Link> <span className="small muted">{r.kind === "commission" ? "commission, " : ""}reported by {r.by_name}{r.reason_kind === "coursework" ? " as coursework" : ""}</span></span>
               <span className="small">{r.reason}</span>

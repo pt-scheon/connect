@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
    - "call" and "team" carry call signalling; "typing" carries who is typing. */
 
 export type Digest = {
-  dm: number; team: number; tasks: number; inbox: number; reads: number; teams: string; calls: string;
+  dm: number; team: number; edits: number; tasks: number; inbox: number; reads: number; teams: string; calls: string;
   unread: { messages: number; inbox: number };
 };
 type Handler = (data: unknown) => void;

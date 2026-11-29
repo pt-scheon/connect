@@ -110,9 +110,8 @@ export function Hub({ initial, people, children }: { initial: HubRow[]; people: 
             )}
             {list.map((r) => {
               const n = shown(r);
-              const label = `${r.name}${n ? `, ${n} unread${r.mentions ? `, ${r.mentions} mention${r.mentions > 1 ? "s" : ""}` : ""}` : ""}${r.mute !== "all" ? ", muted" : ""}`;
               return (
-                <Link key={r.key} href={r.href} className={`hub-row ${active === r.key ? "on" : ""} ${n ? "unread" : ""}`} aria-current={active === r.key ? "page" : undefined} aria-label={label}>
+                <Link key={r.key} href={r.href} className={`hub-row ${active === r.key ? "on" : ""} ${n ? "unread" : ""}`} aria-current={active === r.key ? "page" : undefined}>
                   {r.kind === "project" ? <ProjectIcon id={r.id} name={r.name} /> : <Avatar u={r} />}
                   <span className="hub-row-body">
                     <span className="hub-row-top">
@@ -122,9 +121,9 @@ export function Hub({ initial, people, children }: { initial: HubRow[]; people: 
                     <span className="hub-row-bottom">
                       <span className="hub-preview">{r.last ? r.last.text : r.kind === "project" ? "No messages yet. Say hello to your team." : ""}</span>
                       {r.mute !== "all" && (
-                        <svg className="hub-muted" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5M2 2l20 20" /></svg>
+                        <><svg className="hub-muted" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5M2 2l20 20" /></svg><span className="sr-only">muted</span></>
                       )}
-                      {n > 0 && <span className="hub-count">{r.mentions && !r.counts ? "@ " : ""}{n > 99 ? "99+" : n}</span>}
+                      {n > 0 && <span className="hub-count">{r.mentions && !r.counts ? "@ " : ""}{n > 99 ? "99+" : n}<span className="sr-only"> unread{r.mentions ? `, ${r.mentions} mentioning you` : ""}</span></span>}
                     </span>
                   </span>
                 </Link>

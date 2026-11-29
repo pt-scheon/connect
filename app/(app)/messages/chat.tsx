@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { loadChat, loadOlderChat, sendMessage, shareProject, type Msg } from "@/app/chat-actions";
-import { ShareFile, VoiceNote, VoiceRecorder } from "./media";
+import { FileIcon, ShareFile, VoiceNote, VoiceRecorder } from "./media";
 import { AVATAR } from "@/app/bits";
 import { usePull } from "@/app/live";
 
@@ -68,10 +68,6 @@ function upload(to: number, p: { file: File; w?: number; h?: number; voice?: boo
   });
 }
 
-function FileIcon({ type }: { type: string }) {
-  const label = type.includes("pdf") ? "PDF" : type.includes("word") ? "DOC" : type.includes("presentation") ? "PPT" : type.includes("sheet") ? "XLS" : "TXT";
-  return <span className={`file-ico ${label.toLowerCase()}`} aria-hidden="true">{label}</span>;
-}
 
 const initials = (n: string) => n.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 function Face({ u, size = 36 }: { u: Person; size?: number }) {

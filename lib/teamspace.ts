@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { all, get, run, now, db, type Row } from "./db";
 import { systemLine } from "./teamchat";
+import { namesFor, renderTokens, tokenIds } from "./mentions";
+import { shownName } from "./actors";
 import { allow } from "./notify";
 
 /* A project's team space, beside its team chat (lib/teamchat.ts): pinned messages, Notion-style notes, a task board
@@ -14,17 +16,25 @@ const short = (t: string, n = 60) => (t.length > n ? t.slice(0, n - 1) + "…" :
 export const MAX_PINS = 20;
 export type Pin = { id: number; text: string; image: boolean; from: string; by: string; at: number };
 
-export const pins = (projectId: number): Pin[] => all(
-  `SELECT t.id, t.text, t.kind, u.name from_name, u.deleted, b.name by_name, p.created_at at
-   FROM team_pins p JOIN team_messages t ON t.id=p.message_id AND t.project_id=p.project_id
-   LEFT JOIN users u ON u.id=t.user_id LEFT JOIN users b ON b.id=p.by_id
-   WHERE p.project_id=? ORDER BY p.created_at DESC LIMIT ?`, projectId, MAX_PINS,
-).map((r) => ({ id: r.id, text: r.text || (r.kind === "image" ? "Photo" : ""), image: r.kind === "image", from: r.deleted ? "Deleted user" : r.from_name ?? "Someone", by: r.by_name ?? "Someone", at: r.at }));
+const KIND_LABEL: Record<string, string> = { image: "Photo", video: "Video", voice: "Voice note", file: "File" };
+export function pins(projectId: number): Pin[] {
+  const rows = all(
+    `SELECT t.id, t.text, t.kind, t.file_name, u.name from_name, u.deleted, b.name by_name, b.deleted by_deleted, p.created_at at
+     FROM team_pins p JOIN team_messages t ON t.id=p.message_id AND t.project_id=p.project_id AND t.deleted_at IS NULL
+     LEFT JOIN users u ON u.id=t.user_id LEFT JOIN users b ON b.id=p.by_id
+     WHERE p.project_id=? ORDER BY p.created_at DESC LIMIT ?`, projectId, MAX_PINS);
+  // Mentions are stored as ids; a pin shows them with the names people have now.
+  const names = namesFor(rows.flatMap((r) => tokenIds(r.text)));
+  return rows.map((r) => ({
+    id: r.id, text: renderTokens(r.text, (id) => names.get(id)) || (r.kind === "file" ? r.file_name ?? "File" : KIND_LABEL[r.kind] ?? ""),
+    image: r.kind === "image", from: shownName(r.from_name, r.deleted), by: shownName(r.by_name, r.by_deleted), at: r.at,
+  }));
+}
 
 /* Pins or unpins a message. Returns why not, or null. */
 export function setPin(projectId: number, messageId: number, by: { id: number; name: string }, on: boolean): string | null {
-  const m = get("SELECT id, kind FROM team_messages WHERE id=? AND project_id=?", messageId, projectId);
-  if (!m || m.kind === "system") return "That message cannot be pinned.";
+  const m = get("SELECT id, kind, deleted_at FROM team_messages WHERE id=? AND project_id=?", messageId, projectId);
+  if (!m || m.kind === "system" || m.deleted_at) return "That message cannot be pinned.";
   const pinned = !!get("SELECT 1 FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId);
   if (on === pinned) return null;
   if (!on) { run("DELETE FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId); return null; }

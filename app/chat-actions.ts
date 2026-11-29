@@ -140,8 +140,10 @@ export async function setBlocked(fd: FormData) {
   if (id && id !== me.id) {
     if (on) run("INSERT OR IGNORE INTO blocks (user_id, blocked_id) VALUES (?,?)", me.id, id);
     else run("DELETE FROM blocks WHERE user_id=? AND blocked_id=?", me.id, id);
+    // Their unread team messages stop (or start) counting on this person's badge.
+    publish([me.id]);
   }
   revalidatePath("/", "layout");
   if (!on && fd.get("back") === "/settings") redirect("/settings?ok=Unblocked.");
-  redirect(on ? `/messages?ok=${encodeURIComponent("Blocked. They cannot message or invite you, and you will not see their messages.")}` : `/messages/${id}?ok=Unblocked.`);
+  redirect(on ? `/messages?ok=${encodeURIComponent("Blocked. They cannot message, call or invite you. In a team chat you share, their messages stay for the team but are folded away for you.")}` : `/messages/${id}?ok=Unblocked.`);
 }

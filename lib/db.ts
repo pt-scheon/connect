@@ -159,6 +159,9 @@ CREATE TABLE IF NOT EXISTS team_prefs (project_id INTEGER NOT NULL, user_id INTE
 -- Who a team chat message mentions, as ids (@person, or everyone for @team), so names are never stored in it.
 CREATE TABLE IF NOT EXISTS team_mentions (message_id INTEGER NOT NULL, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (message_id, user_id));
 CREATE INDEX IF NOT EXISTS team_mentions_user ON team_mentions (user_id, project_id, message_id);
+-- Reactions on team chat messages, from a small fixed set (lib/teamchat.ts REACTIONS). One row per person per emoji.
+CREATE TABLE IF NOT EXISTS team_reactions (message_id INTEGER NOT NULL, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (message_id, user_id, emoji));
+CREATE INDEX IF NOT EXISTS team_reactions_user ON team_reactions (user_id);
 CREATE INDEX IF NOT EXISTS team_task_events_project ON team_task_events (project_id, id);
 CREATE INDEX IF NOT EXISTS messages_to ON messages (to_id, id);
 CREATE INDEX IF NOT EXISTS comments_project ON comments (project_id);
@@ -258,6 +261,22 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ["team_tasks", "deleted_by", "INTEGER"],
   // Who has saved a note page, as ",3,7,": an export includes a page's words only when the person was its only writer.
   ["team_notes", "editors", "TEXT"],
+  // Team chat (lib/teamchat.ts): a quoted reply, edits and deletions (marked, never silent), the browser's own id for a
+  // message so a retry never sends it twice, a change number that rises when a message is edited, deleted or reacted
+  // to (open chats fetch changes after the last one they saw), voice note length, and a task or note it points to.
+  ["team_messages", "reply_to", "INTEGER"],
+  ["team_messages", "edited_at", "INTEGER"],
+  ["team_messages", "deleted_at", "INTEGER"],
+  ["team_messages", "deleted_by", "INTEGER"],
+  ["team_messages", "deleted_kind", "TEXT"],
+  ["team_messages", "client_id", "TEXT"],
+  ["team_messages", "rev", "INTEGER NOT NULL DEFAULT 0"],
+  ["team_messages", "file_secs", "INTEGER"],
+  ["team_messages", "ref_kind", "TEXT"],
+  ["team_messages", "ref_id", "INTEGER"],
+  // A reported team chat message: only that message, as it was when reported (ids, not names), for the college admins.
+  ["reports", "snapshot", "TEXT"],
+  ["reports", "file_key", "TEXT"],
 ];
 
 const file = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "connect.db");
@@ -287,8 +306,10 @@ function migrate(d: Database.Database) {
     const have = (d.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((x) => x.name === c);
     if (!have) d.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`);
   }
-  for (const ix of ["users_college ON users (college_id)", "projects_college ON projects (college_id)", "clubs_college ON clubs (college_id)"])
+  for (const ix of ["users_college ON users (college_id)", "projects_college ON projects (college_id)", "clubs_college ON clubs (college_id)", "team_messages_rev ON team_messages (project_id, rev)"])
     d.exec(`CREATE INDEX IF NOT EXISTS ${ix}`);
+  // A retried send carries the same browser id, and this keeps it to one message.
+  d.exec("CREATE UNIQUE INDEX IF NOT EXISTS team_messages_client ON team_messages (project_id, user_id, client_id) WHERE client_id IS NOT NULL");
   assignColleges(d);
   ensureHomeCollege(d);
   markFakePeople(d);

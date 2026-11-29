@@ -32,6 +32,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           <input type="hidden" name="user" value={id} />
           <input type="hidden" name="on" value={iBlocked ? "0" : "1"} />
           <button className="linklike small">{iBlocked ? "Unblock" : `Block ${other.name.split(" ")[0]}`}</button>
+          {!iBlocked && <span className="small muted block-note">Blocking stops their messages, calls and invites to you. If you share a team, its chat stays one record for everyone: their messages there are folded away for you, do not count as unread, and their mentions do not alert you.</span>}
         </form>
     </div>
   );

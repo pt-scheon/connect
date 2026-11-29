@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
-import { get } from "@/lib/db";
+import { all, get } from "@/lib/db";
 import { requireMember } from "@/lib/auth";
-import { markTeamRead, teamOf, teamPage, teamProject } from "@/lib/teamchat";
+import { markTeamRead, maxRev, readUpTo, teamOf, teamPage, teamProject, teamReads } from "@/lib/teamchat";
 import { callStatus, pins } from "@/lib/teamspace";
 import { muteOf } from "@/lib/hub";
 import { TeamChat } from "@/app/(app)/projects/[id]/team-chat";
@@ -21,7 +21,9 @@ export default async function ProjectChat({ params, searchParams }: { params: Pr
   const p = teamProject(id, me);
   if (!p) notFound();
   const first = teamPage(id, me.id, { limit: 100 });
+  const readBefore = readUpTo(id, me.id);
   markTeamRead(id, me.id);
+  const blocked = all("SELECT blocked_id FROM blocks WHERE user_id=?", me.id).map((r) => r.blocked_id as number);
   const team = teamOf(id).map((u) => ({ id: u.id as number, name: String(u.name), picture: u.picture ?? null, role: String(u.role || "Member"), lead: !!u.lead }));
   const open = (get("SELECT COUNT(*) n FROM team_tasks WHERE project_id=? AND status<>'done' AND deleted_at IS NULL", id)?.n ?? 0) as number;
   const call = callStatus(id);
@@ -29,7 +31,8 @@ export default async function ProjectChat({ params, searchParams }: { params: Pr
   return (
     <div className="chat-wrap hub-conv">
       <ProjectHead project={{ id, name: String(p.name) }} team={team} openTasks={open} call={!!call} mute={muteOf(id, me.id)} />
-      <TeamChat key={id} project={id} team={team} initial={first.messages} initialOlder={first.older} initialPins={pins(id)} roster={false} focus={focus} />
+      <TeamChat key={id} project={id} me={me.id} lead={p.lead_id === me.id} team={team} initial={first.messages} initialOlder={first.older} initialPins={pins(id)}
+        initialRev={maxRev(id)} initialReads={teamReads(id)} readBefore={readBefore} blocked={blocked} roster={false} focus={focus} anon={!!me.anon} />
     </div>
   );
 }

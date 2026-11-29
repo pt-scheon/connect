@@ -77,6 +77,21 @@ export function VoiceRecorder({ onDone, onCancel, anon = false }: { onDone: (f: 
   );
 }
 
+/* The little label on a file card: PDF, DOC, PPT, XLS or TXT. */
+export function FileIcon({ type }: { type: string }) {
+  const label = type.includes("pdf") ? "PDF" : type.includes("word") ? "DOC" : type.includes("presentation") ? "PPT" : type.includes("sheet") ? "XLS" : "TXT";
+  return <span className={`file-ico ${label.toLowerCase()}`} aria-hidden="true">{label}</span>;
+}
+
+/* Same limits as the server (lib/files.ts), checked in the browser first so people find out before uploading. */
+export const UPLOAD = { image: 8 * 1024 * 1024, file: 10 * 1024 * 1024, video: 25 * 1024 * 1024, voice: 6 * 1024 * 1024 };
+export const DOCS = ".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv";
+export const OK_EXT = /\.(jpe?g|png|webp|gif|heic|mp4|mov|m4v|webm|pdf|docx|pptx|xlsx|txt|md|csv)$/i;
+export const kindOf = (f: File): "image" | "video" | "file" => (f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(f.name) ? "video" : "file");
+export const sizeOf = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+/* What the tray shows for a document before it is sent. */
+export const docType = (name: string) => (/\.pdf$/i.test(name) ? "pdf" : /\.docx$/i.test(name) ? "word" : /\.pptx$/i.test(name) ? "presentation" : /\.xlsx$/i.test(name) ? "sheet" : "text");
+
 /* A voice note in the chat: play/pause, a bar you can tap to jump, and the time. */
 export function VoiceNote({ src, seconds, mine }: { src: string; seconds: number | null; mine: boolean }) {
   const a = useRef<HTMLAudioElement>(null);

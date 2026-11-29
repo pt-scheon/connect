@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { addTask, editTask, removeTask, restoreTask, teamTaskTrash, teamTasks, type Task, type TrashedTask } from "@/app/team-actions";
+import { useRouter } from "next/navigation";
+import { addTask, editTask, removeTask, restoreTask, shareToTeamChat, teamTaskTrash, teamTasks, type Task, type TrashedTask } from "@/app/team-actions";
 import { Face, RoleTag, type Mate } from "./team-ui";
 import { usePull } from "@/app/live";
 
@@ -21,12 +22,13 @@ function theirSide(t: Task, patch: Patch, team: Mate[]): string {
   return bits.join(", ");
 }
 
-export function TeamTasks({ project, me, team, initial, today }: { project: number; me: number; team: Mate[]; initial: Task[]; today: string }) {
+export function TeamTasks({ project, me, team, initial, today, openTask = 0 }: { project: number; me: number; team: Mate[]; initial: Task[]; today: string; openTask?: number }) {
   const [tasks, setTasks] = useState<Task[]>(initial);
   const [filter, setFilter] = useState<"all" | "mine" | "open">("all");
   const [adding, setAdding] = useState<Task["status"] | null>(null);
   const [draft, setDraft] = useState("");
-  const [open, setOpen] = useState<Task | null>(null);
+  const [open, setOpen] = useState<Task | null>(() => (openTask ? initial.find((t) => t.id === openTask) ?? null : null));
+  const router = useRouter();
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<{ col: Task["status"]; before: number | null } | null>(null);
   const [err, setErr] = useState("");
@@ -205,7 +207,11 @@ export function TeamTasks({ project, me, team, initial, today }: { project: numb
             </label>
             <div className="row between">
               <button type="button" className="btn danger sm" onClick={() => del(open)}>Delete task</button>
-              <button type="button" className="btn sm" onClick={() => setOpen(null)}>Done</button>
+              <span className="row nowrap">
+                <button type="button" className="btn ghost sm" title="Post this task in the team chat, as a card that shows its current state"
+                  onClick={async () => { try { const r = await shareToTeamChat(project, "task", open.id); if ("error" in r) setErr(r.error); else router.push(`/projects/${project}/chat?m=${r.message.id}`); } catch { setErr("Could not share it. Check your connection."); } }}>Discuss in chat</button>
+                <button type="button" className="btn sm" onClick={() => setOpen(null)}>Done</button>
+              </span>
             </div>
           </div>
         </div>

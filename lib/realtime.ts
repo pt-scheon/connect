@@ -31,7 +31,7 @@ export function publishTeam(projectId: number, also: number[] = [], e: LiveEvent
 }
 
 export type Digest = {
-  dm: number; team: number; tasks: number; inbox: number; reads: number;
+  dm: number; team: number; edits: number; tasks: number; inbox: number; reads: number;
   teams: string; calls: string;
   unread: { messages: number; inbox: number };
 };
@@ -48,6 +48,8 @@ export function digestFor(userId: number): Digest {
   return {
     dm: Math.max(max("SELECT MAX(id) n FROM messages WHERE to_id=?", userId), max("SELECT MAX(id) n FROM messages WHERE from_id=?", userId)),
     team: projects.length ? max(`SELECT MAX(id) n FROM team_messages WHERE project_id IN (${list})`) : 0,
+    // Rises when a message on their teams is edited, deleted or reacted to (lib/teamchat.ts rev).
+    edits: projects.length ? max(`SELECT MAX(rev) n FROM team_messages WHERE project_id IN (${list})`) : 0,
     tasks: projects.length ? max(`SELECT MAX(id) n FROM team_task_events WHERE project_id IN (${list})`) : 0,
     inbox: max("SELECT MAX(id) n FROM notifications WHERE user_id=?", userId),
     // Read positions on the person's teams and the "seen" marks on their own direct messages: for unread counts and "seen".

@@ -2,6 +2,7 @@ import { all, get, type Row } from "./db";
 import { standings, skillScores } from "./auth";
 import { inboxRows } from "./notify";
 import { dateFromDay } from "./teamspace";
+import { plainText } from "./mentions";
 
 /* Everything Connect holds about one person, for their own download (app/api/me/export). From team spaces it takes
    what they wrote or were given: their own chat messages and pins, tasks they made or were assigned, note pages
@@ -30,7 +31,7 @@ export function exportData(me: Row) {
     feedback_sent: all("SELECT kind, text, page, status, reply, created_at, replied_at FROM feedback WHERE user_id=?", id),
     messages: all("SELECT to_id, from_id, text, kind, file_name, file_size, created_at FROM messages WHERE from_id=? OR to_id=? ORDER BY id", id, id),
     notifications: inboxRows(id, 100000).map((n) => ({ text: n.text, href: n.href, seen: n.seen, created_at: n.created_at })),
-    reports_filed: all("SELECT kind, target_id, reason, created_at FROM reports WHERE by_id=?", id),
+    reports_filed: all("SELECT kind, target_id, reason, reason_kind, open, result, created_at FROM reports WHERE by_id=?", id),
     skills: [...(skillScores().get(id)?.values() ?? [])].map(({ label, score, conf, band, why }) => ({ skill: label, score, confidence: Math.round(conf * 100) / 100, band, why })),
     skill_ticks_given: all("SELECT project_id, user_id, skill FROM member_skills WHERE by_id=?", id),
     evidence: all("SELECT kind, title, url, file_name, skills, value, status, method, work_email, note, created_at, decided_at FROM evidence WHERE user_id=?", id),
@@ -40,8 +41,13 @@ export function exportData(me: Row) {
     credit_sent: all("SELECT to_id, amount, note, created_at FROM gifts WHERE from_id=?", id),
     credit_received: all("SELECT from_id, amount, note, created_at FROM gifts WHERE to_id=?", id),
     alumni_grants: get("SELECT COUNT(*) n FROM grants WHERE alum_id=?", id)?.n ?? 0,
+    // Mentions are shown with names, as in the chat. A deleted message keeps only that it was deleted.
     team_chat_messages_written: all(
-      "SELECT project_id, id, kind, text, file_name, file_type, file_size, created_at FROM team_messages WHERE user_id=? ORDER BY id", id),
+      `SELECT project_id, id, kind, text, file_name, file_type, file_size, file_secs, reply_to, edited_at, deleted_at, deleted_kind, ref_kind, ref_id, created_at
+       FROM team_messages WHERE user_id=? ORDER BY id`, id).map((m) => ({ ...m, text: plainText(m.text) })),
+    team_chat_reactions_given: all("SELECT project_id, message_id, emoji, created_at FROM team_reactions WHERE user_id=? ORDER BY created_at", id),
+    team_chat_mentions_of_you: all("SELECT project_id, message_id FROM team_mentions WHERE user_id=? ORDER BY message_id", id),
+    team_chat_alert_settings: all("SELECT project_id, mute FROM team_prefs WHERE user_id=?", id),
     team_chat_read_up_to: all("SELECT project_id, last_id FROM team_reads WHERE user_id=?", id),
     team_chat_pins_made: all("SELECT project_id, message_id, created_at FROM team_pins WHERE by_id=?", id),
     team_tasks_made_or_assigned: all(
