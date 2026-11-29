@@ -125,6 +125,11 @@ export default async function Project({ params }: { params: Promise<{ id: string
         <div className="stack tight">
           <div className="row"><PIcon id={p.id} name={p.name} image={p.image} lg /><h1>{p.name}</h1><Pill status={p.status} />
             <ShareLink path={`/projects/${id}`} title={`${p.name} on Connect`} text={p.status === "shipped" ? `${p.name}: shipped and reviewed on Connect` : `${p.name} is looking for people on Connect`} />
+            {onTeam && (() => {
+              // The team's way into its chat, at the top of the page: the same chat as the team space and the Messages hub.
+              const fresh = unreadTeam(id, me.id);
+              return <Link className="btn sm" href={`/projects/${id}/chat`} aria-label={fresh ? `Team chat, ${fresh} new` : "Team chat"}>Team chat{fresh > 0 && <span className="mono"> · {fresh > 99 ? "99+" : fresh} new</span>}</Link>;
+            })()}
             {!onTeam && !p.hidden && (
               <form action={toggleFollow}>
                 <input type="hidden" name="id" value={id} />

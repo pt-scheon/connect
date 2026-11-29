@@ -153,6 +153,14 @@ CREATE TABLE IF NOT EXISTS team_task_events (
 CREATE INDEX IF NOT EXISTS team_task_events_task ON team_task_events (task_id, version);
 -- One-time upgrades that have already run on this database (lib/backfill.ts).
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
+-- Each person's settings for a project's chat. mute: 'all' (every message alerts and counts), 'mentions' (only when
+-- someone mentions them) or 'none' (no alerts; the badge still counts mentions).
+CREATE TABLE IF NOT EXISTS team_prefs (project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, mute TEXT NOT NULL DEFAULT 'all', PRIMARY KEY (project_id, user_id));
+-- Who a team chat message mentions, as ids (@person, or everyone for @team), so names are never stored in it.
+CREATE TABLE IF NOT EXISTS team_mentions (message_id INTEGER NOT NULL, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (message_id, user_id));
+CREATE INDEX IF NOT EXISTS team_mentions_user ON team_mentions (user_id, project_id, message_id);
+CREATE INDEX IF NOT EXISTS team_task_events_project ON team_task_events (project_id, id);
+CREATE INDEX IF NOT EXISTS messages_to ON messages (to_id, id);
 CREATE INDEX IF NOT EXISTS comments_project ON comments (project_id);
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, seen);
 CREATE INDEX IF NOT EXISTS updates_project ON updates (project_id);

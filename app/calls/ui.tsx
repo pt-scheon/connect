@@ -1,5 +1,6 @@
 "use client";
 
+import { liveDevice, onLive } from "@/app/live";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tone } from "./tones";
 import { chooseCamera, nextCamera, type Cam } from "./camera";
@@ -220,12 +221,11 @@ export function CallProvider({ anon = false }: { anon?: boolean }) {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Listen for calls on every page while signed in.
+  // Listen for calls on every page while signed in, on the tab's one live stream (app/live.tsx), which knows this tab
+  // by the same id the call routes use.
   useEffect(() => {
-    device.current = (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).replace(/[^a-z0-9-]/gi, "").slice(0, 36);
-    const es = new EventSource(`/api/calls/events?device=${device.current}`);
-    es.addEventListener("call", (e) => void onEvent(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
+    device.current = liveDevice();
+    return onLive("call", (d) => void onEvent(d as Parameters<typeof onEvent>[0]));
   }, [onEvent]);
 
   // Starting a call from a CallButtons anywhere on the page.

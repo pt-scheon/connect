@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { teamCallStatus } from "@/app/team-actions";
+import { usePull } from "@/app/live";
 import { TeamCall } from "./team-call";
 import { Face, type Mate } from "./team-ui";
 import "./team.css";
@@ -31,20 +32,17 @@ export function TeamSpace({ project, team, me, anon = false, chatUnread, call: f
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => { if (tab === "chat") setUnread(0); }, [tab]);
 
-  // Is a call on? Checked every few seconds, so the "Join" bar appears when a teammate starts one.
+  // Is a call on, and is this person still on the team? Asked when the tab's live stream says the team's calls or
+  // the person's teams changed, and every 15 seconds besides, so the "Join" bar appears when a teammate starts a call.
+  usePull(["calls", "teams"], async (alive) => {
+    const r = await teamCallStatus(project.id);
+    if (!alive()) return;
+    if ("error" in r) { setGone(true); setCall(null); } else setCall(r.call);
+  }, 15_000);
   useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      setNow(Math.floor(Date.now() / 1000));
-      if (document.hidden) return;
-      const r = await teamCallStatus(project.id);
-      if (!alive) return;
-      if ("error" in r) { setGone(true); setCall(null); } else setCall(r.call);
-    };
-    const t = setInterval(tick, 5000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
-  }, [project.id]);
+    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   const start = (video: boolean) => setJoined({ video: call ? call.video : video });
   const live = call && !joined;

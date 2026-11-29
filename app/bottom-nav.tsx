@@ -2,6 +2,7 @@
 
 import { Go } from "@/components/shell/go";
 import { usePathname } from "next/navigation";
+import { useUnread } from "@/app/live";
 
 /* Phone-only tab bar: the five places people go most, within thumb reach. The header's menu holds the rest. */
 const ICONS: Record<string, React.ReactNode> = {
@@ -12,8 +13,10 @@ const ICONS: Record<string, React.ReactNode> = {
   you: <><circle cx="12" cy="8" r="4" /><path d="M4 21c.8-4 4-6.5 8-6.5s7.2 2.5 8 6.5" /></>,
 };
 
-export function BottomNav({ me, dms, unread }: { me: number; dms: number; unread: number }) {
+export function BottomNav({ me, dms: firstDms, unread: firstUnread }: { me: number; dms: number; unread: number }) {
   const path = usePathname();
+  // Direct and project messages together, and the inbox, kept live by the tab's stream.
+  const { messages: dms, inbox: unread } = useUnread({ messages: firstDms, inbox: firstUnread });
   const items: [key: string, href: string, label: string, count: number, on: boolean][] = [
     ["work", "/work", "Work", 0, path.startsWith("/work") || path.startsWith("/projects")],
     ["people", "/people", "People", 0, path.startsWith("/people") || (path.startsWith("/u/") && path !== `/u/${me}`)],

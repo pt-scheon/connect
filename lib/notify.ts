@@ -1,6 +1,7 @@
 import { all, get, run, now, type Row } from "./db";
 import { emailNote } from "./mail";
 import { collegeScrub, lineText, nameOf, projectScrub, shownName } from "./actors";
+import { publish } from "./realtime";
 
 /* An entry in someone's inbox. With `actor`, `text` is the rest of the line after that person's name ("sent you a
    message"): the name is added when the entry is shown, so an alias or "Deleted user" replaces it later. The email
@@ -9,6 +10,7 @@ export function notify(userId: number, text: string, href: string, actor?: numbe
   if (actor) run("INSERT INTO notifications (user_id, text, href, actor_id, body, created_at) VALUES (?,?,?,?,?,?)", userId, text, href, actor, text, now());
   else run("INSERT INTO notifications (user_id, text, href, created_at) VALUES (?,?,?,?)", userId, text, href, now());
   emailNote(userId, actor ? `${nameOf(actor)} ${text}` : text, href);
+  publish([userId]);
 }
 
 /* Someone's inbox entries, newest first, with each line put together from the names people have now. */

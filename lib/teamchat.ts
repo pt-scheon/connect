@@ -1,6 +1,7 @@
 import { all, get, run, now, type Row } from "./db";
 import { lineText, projectScrub, shownName } from "./actors";
 import { isMember } from "./college";
+import { publishTeam } from "./realtime";
 
 /* Team chat: one group conversation per project. Only its current team can read or write it; someone who leaves
    loses access, and nobody else (admins included) can open it. Each message shows who sent it with their role on
@@ -85,12 +86,15 @@ export function systemLine(projectId: number, text: string, actor?: number | nul
   const t = text.slice(0, 200);
   if (actor) run("INSERT INTO team_messages (project_id, user_id, text, kind, actor_id, body, created_at) VALUES (?,NULL,?,'system',?,?,?)", projectId, t, actor, t, now());
   else run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,?,'system',?)", projectId, t, now());
+  publishTeam(projectId, actor ? [actor] : []);
 }
 
 /* Marks the chat read up to `upTo` (default: everything). Never moves the read position back. */
 export function markTeamRead(projectId: number, userId: number, upTo?: number) {
   const top = upTo ?? get("SELECT MAX(id) n FROM team_messages WHERE project_id=?", projectId)?.n ?? 0;
-  run("INSERT INTO team_reads (project_id, user_id, last_id) VALUES (?,?,?) ON CONFLICT (project_id, user_id) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)", projectId, userId, top);
+  const r = run("INSERT INTO team_reads (project_id, user_id, last_id) VALUES (?,?,?) ON CONFLICT (project_id, user_id) DO UPDATE SET last_id=MAX(last_id, excluded.last_id) WHERE excluded.last_id>last_id", projectId, userId, top);
+  // The person's other tabs drop the unread count; teammates' screens can show who has seen what.
+  if (r.changes) publishTeam(projectId);
 }
 
 /* Messages from teammates this person has not seen yet. */

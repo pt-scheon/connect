@@ -73,3 +73,10 @@ export function dmPage(meId: number, other: number, o: { after?: number; before?
     : all(`${pair} ORDER BY m.id DESC LIMIT ?`, meId, other, other, meId, limit + 1);
   return { messages: r.slice(0, limit).reverse().map((m) => toMsg(m, meId)), more: false, older: r.length > limit };
 }
+
+/* One line about a direct message, for lists: "Photo: caption", "Voice note", "File: deck.pdf". */
+const PREVIEW: Record<string, (m: Row) => string> = {
+  invite: () => "Project invite", project: () => "Shared a project", image: (m) => `Photo${m.text ? `: ${m.text}` : ""}`,
+  video: (m) => `Video${m.text ? `: ${m.text}` : ""}`, voice: () => "Voice note", file: (m) => `File: ${m.file_name}`, call: (m) => String(m.text ?? "Call"),
+};
+export const previewOf = (m: Row) => (PREVIEW[m.kind]?.(m) ?? String(m.text ?? "")).slice(0, 140);

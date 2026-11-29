@@ -2,7 +2,7 @@ import { all, get, now, run, type Row } from "./db";
 import { compute, EMPTY, RULES } from "./credit";
 import { canon, competency } from "./skills";
 import { activeColleges, collegeById, collegeForEmail, domainsOf, isMember } from "./college";
-import { conversations } from "./chat";
+import { conversations, previewOf } from "./chat";
 import { KINDS, STATUSES, kindLabel } from "./feedback";
 import { domainOf, isAcademic, isPublicMail } from "./domains";
 import { mailReady } from "./mail";
@@ -151,11 +151,7 @@ export function openInbox(u: Row) {
 
 /* ---------- messages ---------- */
 
-const PREVIEW: Record<string, (m: Row) => string> = {
-  invite: () => "Project invite", project: () => "Shared a project", image: (m) => `Photo${m.text ? `: ${m.text}` : ""}`,
-  video: (m) => `Video${m.text ? `: ${m.text}` : ""}`, voice: () => "Voice note", file: (m) => `File: ${m.file_name}`, call: (m) => String(m.text ?? "Call"),
-};
-export const previewOf = (m: Row) => (PREVIEW[m.kind]?.(m) ?? String(m.text ?? "")).slice(0, 140);
+export { previewOf } from "./chat";
 
 export function messageList(me: Row) {
   const people = all(

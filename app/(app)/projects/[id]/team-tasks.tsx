@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { addTask, editTask, removeTask, restoreTask, teamTaskTrash, teamTasks, type Task, type TrashedTask } from "@/app/team-actions";
 import { Face, RoleTag, type Mate } from "./team-ui";
+import { usePull } from "@/app/live";
 
 /* The team's task board, like a Notion board: To do, Doing, Done. Drag cards between columns (or within one to
    reorder); on a phone, open a card to change its status. Each card can have someone from the team on it and a due date. */
@@ -35,15 +36,16 @@ export function TeamTasks({ project, me, team, initial, today }: { project: numb
   const [, start] = useTransition();
   const busy = useRef(false);
 
-  // Teammates' changes show up within a few seconds, except while you are dragging or editing.
-  useEffect(() => {
-    const t = setInterval(async () => {
-      if (document.hidden || busy.current || drag || open) return;
-      const r = await teamTasks(project);
-      if (!("error" in r)) setTasks(r.tasks);
-    }, 6000);
-    return () => clearInterval(t);
-  }, [project, drag, open]);
+  // Teammates' changes show up as soon as the tab's live stream says the board changed (and every 30 seconds
+  // besides), except while you are dragging or editing; then they show when you finish.
+  const pending = useRef(false);
+  const pullNow = usePull(["tasks"], async () => {
+    if (busy.current || drag || open) { pending.current = true; return; }
+    pending.current = false;
+    const r = await teamTasks(project);
+    if (!("error" in r)) setTasks(r.tasks);
+  });
+  useEffect(() => { if (pending.current && !drag && !open) pullNow(); }, [drag, open, pullNow]);
 
   const apply = (r: { tasks: Task[] } | { error: string }) => { if ("error" in r) setErr(r.error); else { setErr(""); setTasks(r.tasks); } };
   const add = (col: Task["status"]) => {

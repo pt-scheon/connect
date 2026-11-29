@@ -11,7 +11,8 @@ import { isMember } from "@/lib/college";
 import { CallProvider } from "@/app/calls/ui";
 import { BottomNav } from "@/app/bottom-nav";
 import { UnreadBadge } from "@/app/unread-badge";
-import { unreadMessages } from "@/lib/chat";
+import { unreadTotals } from "@/lib/hub";
+import { LiveStart } from "@/app/live";
 import { get } from "@/lib/db";
 import { fonts } from "@/components/shell/fonts";
 import { TopBar } from "@/components/shell/top-bar";
@@ -43,8 +44,9 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
   const member = signedIn && isMember(me);
   // The cookie notice shows on this device until it is closed.
   const consent = readConsent((await cookies()).get(CONSENT_COOKIE)?.value);
-  const dms = member ? unreadMessages(me.id) : 0;
-  const unread = signedIn ? get("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND seen=0", me.id)!.n : 0;
+  // Direct and project messages together (a muted project counts only mentions), and the inbox.
+  const counts = member ? unreadTotals(me.id) : { messages: 0, inbox: signedIn ? get("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND seen=0", me.id)!.n as number : 0 };
+  const dms = counts.messages, unread = counts.inbox;
   return (
     <html lang="en-IN" className={fonts}>
       <body>
@@ -55,9 +57,10 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
         <Motion />
         <Suspense><SiteToast /></Suspense>
         {!consent && <ConsentBanner action={setConsent} />}
+        {member && <LiveStart />}
         {member && <CallProvider anon={!!me?.anon} />}
         {member && <BottomNav me={me.id} dms={dms} unread={unread} />}
-        {signedIn && <UnreadBadge count={unread + dms} />}
+        {signedIn && <UnreadBadge messages={dms} inbox={unread} />}
       </body>
     </html>
   );

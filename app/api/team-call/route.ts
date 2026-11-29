@@ -1,9 +1,12 @@
 import { baseUrl, currentUser } from "@/lib/auth";
+import { get } from "@/lib/db";
 import { isMember } from "@/lib/college";
 import { allow, notify } from "@/lib/notify";
 import { iceServers } from "@/lib/calls";
 import { push } from "@/lib/push";
 import { teamAccess, teamRecipients } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
+import { alertable } from "@/lib/hub";
 import { inCall, joinCall, leaveCall, sendSignal } from "@/lib/teamspace";
 
 export const dynamic = "force-dynamic";
@@ -30,10 +33,11 @@ export async function POST(req: Request) {
     if (!allow(`team-call:${me.id}`, 20, 600)) return no("You have joined a lot of calls. Wait a few minutes.", 429);
     const r = joinCall(p.id, me, device, !!b.video);
     if ("error" in r) return no(r.error, 409);
+    publishTeam(p.id);
     if (r.started) {
       // The rest of the team hears about it: inbox, and a notification on devices with alerts on.
       const kind = r.video ? "video" : "voice";
-      for (const to of teamRecipients(p.id, me.id)) {
+      for (const to of alertable(p.id, teamRecipients(p.id, me.id))) {
         notify(to, `started a team ${kind} call in ${p.name}`, `/projects/${p.id}/chat`, me.id);
         void push(to, { type: "team", project: p.id, title: `${p.name} team call`, text: `${me.name} started a ${kind} call. Tap to join.`, url: `/projects/${p.id}/chat` }, { ttl: 120, urgent: true });
       }
@@ -44,6 +48,8 @@ export async function POST(req: Request) {
   const call = Math.trunc(Number(b.call)) || 0;
   if (b.action === "leave") {
     leaveCall(call, me.id, device);
+    const k = get("SELECT project_id FROM team_calls WHERE id=?", call);
+    if (k) publishTeam(k.project_id);
     return Response.json({ ok: true });
   }
   if (b.action === "signal") {

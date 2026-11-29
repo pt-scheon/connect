@@ -236,3 +236,4 @@ a.roster-chip:hover{text-decoration:none;background:var(--pill)}
 .note-page textarea.blk-text:focus,.note-page textarea.note-title:focus,.task-sheet textarea.task-sheet-title:focus{border:0;box-shadow:none;outline:none}
 .note-page .blk-code textarea.blk-text,.note-page .blk-callout textarea.blk-text{border-radius:10px}
 .note-page .blk-callout textarea.blk-text{border-radius:0 10px 10px 0}
+.team-gone{justify-content:center;gap:6px;padding:14px}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { loadOlderTeamChat, loadTeamChat, pinTeamMessage, sendTeamMessage, type Pin, type TeamMsg } from "@/app/team-actions";
 import { prepare } from "@/app/(app)/messages/chat";
+import { usePull } from "@/app/live";
 import { Face, PersonLink, RoleTag, type Mate } from "./team-ui";
 
 export { RoleTag } from "./team-ui";
@@ -42,9 +43,15 @@ function merge(list: TeamMsg[], more: TeamMsg[]): TeamMsg[] {
   return [...list, ...fresh].sort((a, b) => a.id - b.id);
 }
 
-export function TeamChat({ project, team, initial, initialOlder = false, initialPins }: { project: number; team: Mate[]; initial: TeamMsg[]; initialOlder?: boolean; initialPins: Pin[] }) {
+/* `roster`: the row of the team's names and roles (the hub shows the team in its own header instead).
+   `focus`: a message to scroll to once the chat opens, such as a mention picked in the hub. */
+export function TeamChat({ project, team, initial, initialOlder = false, initialPins, roster = true, focus = 0 }: {
+  project: number; team: Mate[]; initial: TeamMsg[]; initialOlder?: boolean; initialPins: Pin[]; roster?: boolean; focus?: number;
+}) {
   const [msgs, setMsgs] = useState<TeamMsg[]>(initial);
   const [older, setOlder] = useState(initialOlder);
+  // Set when the server stops treating this person as on the team: they left or were removed while the chat was open.
+  const [gone, setGone] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [pinned, setPinned] = useState<Pin[]>(initialPins);
   const [showPins, setShowPins] = useState(false);
@@ -66,27 +73,21 @@ export function TeamChat({ project, team, initial, initialOlder = false, initial
   const keep = useRef<number | null>(null);
   const pinnedIds = new Set(pinned.map((p) => p.id));
 
-  // New messages and pins every 4 seconds while the tab is open. A tab that fell behind (hidden for a while) keeps
-  // asking for the next page until it has caught up, so no message in between is skipped.
-  useEffect(() => {
-    let alive = true, busy = false;
-    const tick = async () => {
-      if (document.hidden || busy) return;
-      busy = true;
-      try {
-        for (let i = 0; i < 50; i++) {
-          const r = await loadTeamChat(project, lastRef.current);
-          if (!alive || "error" in r) return;
-          setPinned(r.pins);
-          if (r.messages.length) { lastRef.current = r.messages[r.messages.length - 1].id; setMsgs((m) => merge(m, r.messages)); }
-          if (!r.more) break;
-        }
-      } finally { busy = false; }
-    };
-    const t = setInterval(tick, 4000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
-  }, [project]);
+  // New messages and pins arrive when the tab's live stream says the team's chat changed (app/live.tsx), and every
+  // 30 seconds besides. A tab that fell behind keeps asking for the next page until it has caught up, so nothing in
+  // between is skipped.
+  usePull(["team"], async (alive) => {
+    for (let i = 0; i < 50; i++) {
+      const r = await loadTeamChat(project, lastRef.current);
+      if (!alive()) return;
+      if ("error" in r) { setGone(true); return; }
+      setPinned(r.pins);
+      if (r.messages.length) { lastRef.current = r.messages[r.messages.length - 1].id; setMsgs((m) => merge(m, r.messages)); }
+      if (!r.more) break;
+    }
+  });
+  // Opened at a message (a mention in the hub): go to it once.
+  useEffect(() => { if (focus) void jump(focus); }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -229,13 +230,13 @@ export function TeamChat({ project, team, initial, initialOlder = false, initial
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={(e) => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
       {dragging && <div className="drop-hint">Drop photos to send</div>}
-      <div className="team-roster" aria-label="The team">
+      {roster && <div className="team-roster" aria-label="The team">
         {team.map((u) => (
           <Link key={u.id} href={`/u/${u.id}`} className="roster-chip" title={`Open ${u.name}'s profile`}>
             <Face u={u} size={22} /><span className="ellipsis">{u.name.split(" ")[0]}</span><RoleTag role={u.role} lead={u.lead} />
           </Link>
         ))}
-      </div>
+      </div>}
       {pinned.length > 0 && (
         <div className="pin-bar">
           <button type="button" className="pin-top" onClick={() => setShowPins(!showPins)} aria-expanded={showPins}>
@@ -276,7 +277,11 @@ export function TeamChat({ project, team, initial, initialOlder = false, initial
         <div ref={end} />
       </div>
 
-      <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      {gone ? (
+        <div className="chat-input team-gone" role="alert">
+          <b>You are no longer on this team.</b> <span className="small muted">Its chat is closed to you now.</span>
+        </div>
+      ) : <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
         {files.length > 0 && (
           <div className="tray" aria-label="Photos to send">
             {files.map((p) => (
@@ -305,7 +310,7 @@ export function TeamChat({ project, team, initial, initialOlder = false, initial
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 2 11 13" /><path d="M22 2 15 22l-4-9-9-4 20-7z" /></svg>
         </button>
         {err && <span className="chat-err" role="alert">{err}</span>}
-      </form>
+      </form>}
 
       {view?.file && (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label="Photo" onClick={() => setView(null)}

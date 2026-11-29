@@ -25,6 +25,7 @@
 .sh-top .sh-top-cta,.sh-top .sh-top-cta:hover{background:var(--t-red);border-color:var(--t-red);color:#fff;font-weight:500}
 .sh-top-over:not(.is-scrolled):not(.is-light) .sh-top-cta{background:#fff;border-color:#fff;color:#c00000}
 .sh-top .sh-top-icon{position:relative;width:40px;flex:none}
+.sh-top .sh-top-msgs[aria-current="page"]{background:#fff;border-color:#fff;color:var(--t-black)}
 .sh-top-count{min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--t-red);color:#fff;font:600 11px/18px var(--font-geist-mono),monospace;text-align:center}
 .sh-top-icon .sh-top-count{position:absolute;top:-4px;right:-4px}
 .sh-top-account{position:relative;z-index:3;flex:none}

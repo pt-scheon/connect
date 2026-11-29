@@ -5,6 +5,8 @@ import { currentUser } from "@/lib/auth";
 import { allow } from "@/lib/notify";
 import { push } from "@/lib/push";
 import { markTeamRead, teamAccess, teamMessages, teamPage, teamRecipients, type TeamMsg } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
+import { alertable } from "@/lib/hub";
 import {
   callStatus, noteCreate, noteGet, noteImportant, noteList, noteSave, noteTrash, pins, setPin, taskAdd, taskDelete, taskEdit, taskList, taskRestore, taskTrash, trashList,
   TASK_EDITS, type Note, type NoteHead, type Pin, type Task, type TrashedTask,
@@ -20,8 +22,9 @@ const NO = { error: "Only the team can use this." };
 const n = (v: unknown) => Math.trunc(Number(v)) || 0;
 
 /* Lets the rest of the team know, on devices where they turned alerts on and Connect is not open. */
-function tellTeam(p: Row, me: Row, text: string, url: string, urgent = false) {
-  for (const id of teamRecipients(p.id, me.id))
+function tellTeam(p: Row, me: Row, text: string, url: string, urgent = false, mentioned: number[] = []) {
+  // Only teammates whose alerts for this chat are on (lib/hub.ts alertable): muted chats stay quiet.
+  for (const id of alertable(p.id, teamRecipients(p.id, me.id), mentioned))
     void push(id, { type: "team", project: p.id, title: p.name, text: text.length > 140 ? text.slice(0, 137) + "..." : text, url }, { ttl: urgent ? 120 : 3600, urgent });
 }
 
@@ -57,6 +60,7 @@ export async function sendTeamMessage(projectId: number, text: string): Promise<
   if (!allow(`team:${t.me.id}`, 40, 60)) return { error: "You are sending a lot. Wait a minute." };
   const id = Number(run("INSERT INTO team_messages (project_id, user_id, text, created_at) VALUES (?,?,?,?)", t.p.id, t.me.id, body, now()).lastInsertRowid);
   markTeamRead(t.p.id, t.me.id);
+  publishTeam(t.p.id);
   tellTeam(t.p, t.me, `${t.me.name}: ${body}`, `/projects/${t.p.id}/chat`);
   return { message: teamMessages(t.p.id, t.me.id, id - 1, 1)[0] };
 }
@@ -114,6 +118,7 @@ export async function addTask(projectId: number, title: string, status: string):
   if (!t) return NO;
   if (!allow(`task:${t.me.id}`, 60, 600)) return { error: "Slow down a little." };
   const r = taskAdd(t.p.id, t.me.id, title, status);
+  if (typeof r === "number") publishTeam(t.p.id);
   return typeof r === "number" ? { tasks: taskList(t.p.id) } : r;
 }
 /* `base` is the task's version on the person's screen. If a teammate changed the same thing since, nothing is saved
@@ -124,6 +129,7 @@ export async function editTask(projectId: number, id: number, patch: { title?: s
   if (!t) return NO;
   const r = taskEdit(t.p.id, n(id), t.me.id, patch ?? {}, base == null ? undefined : n(base));
   if ("error" in r) return r;
+  if ("task" in r) publishTeam(t.p.id);
   return "conflict" in r ? { conflict: r.conflict, tasks: taskList(t.p.id) } : { tasks: taskList(t.p.id) };
 }
 /* Deleting moves a task to the trash for 30 days; `deleted` lets the screen offer Undo. */
@@ -132,6 +138,7 @@ export async function removeTask(projectId: number, id: number): Promise<{ tasks
   if (!t) return NO;
   if (!allow(`task-edit:${t.me.id}`, TASK_EDITS.max, TASK_EDITS.seconds)) return { error: "You are changing tasks very fast. Wait a minute." };
   const ok = taskDelete(t.p.id, n(id), t.me.id);
+  if (ok) publishTeam(t.p.id);
   return { tasks: taskList(t.p.id), deleted: ok ? n(id) : null };
 }
 export async function restoreTask(projectId: number, id: number): Promise<{ tasks: Task[] } | { error: string }> {
@@ -139,6 +146,7 @@ export async function restoreTask(projectId: number, id: number): Promise<{ task
   if (!t) return NO;
   if (!allow(`task-edit:${t.me.id}`, TASK_EDITS.max, TASK_EDITS.seconds)) return { error: "You are changing tasks very fast. Wait a minute." };
   if (!taskRestore(t.p.id, n(id), t.me.id)) return { error: "That task is no longer in the trash." };
+  publishTeam(t.p.id);
   return { tasks: taskList(t.p.id) };
 }
 export async function teamTaskTrash(projectId: number): Promise<{ trash: TrashedTask[] } | { error: string }> {

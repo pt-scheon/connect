@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } 
 import { loadChat, loadOlderChat, sendMessage, shareProject, type Msg } from "@/app/chat-actions";
 import { ShareFile, VoiceNote, VoiceRecorder } from "./media";
 import { AVATAR } from "@/app/bits";
+import { usePull } from "@/app/live";
 
 type Person = { id: number; name: string; picture: string | null };
 
@@ -121,33 +122,21 @@ export function Chat({ other, initial, initialOlder = false, initialSeen, canSen
   // Opening the chat marks its messages read; refresh once so the header badge drops.
   useEffect(() => { if (initial.some((m) => !m.mine)) router.refresh(); }, [other.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Check for new messages every 4 seconds while the tab is open. A tab that fell behind keeps asking for the next
-  // page until it has caught up, so nothing in between is skipped.
-  useEffect(() => {
-    let alive = true, busy = false;
-    const tick = async () => {
-      if (document.hidden || busy) return;
-      busy = true;
-      try {
-        let theirs = false;
-        for (let i = 0; i < 50; i++) {
-          const r = await loadChat(other.id, lastRef.current);
-          if (!alive || "error" in r) return;
-          if (r.messages.length) {
-            lastRef.current = r.messages[r.messages.length - 1].id;
-            setMsgs((m) => { const have = new Set(m.map((y) => y.id)); return [...m, ...r.messages.filter((x) => !have.has(x.id))]; });
-            theirs ||= r.messages.some((x) => !x.mine);
-          }
-          setSeen(r.seenUpTo);
-          if (!r.more) break;
-        }
-        if (theirs) router.refresh();
-      } finally { busy = false; }
-    };
-    const t = setInterval(tick, 4000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
-  }, [other.id, router]);
+  // New messages and "Seen" arrive when the tab's live stream says this conversation changed (app/live.tsx), and
+  // every 30 seconds besides. A tab that fell behind keeps asking for the next page until it has caught up, so
+  // nothing in between is skipped.
+  usePull(["dm", "reads"], async (alive) => {
+    for (let i = 0; i < 50; i++) {
+      const r = await loadChat(other.id, lastRef.current);
+      if (!alive() || "error" in r) return;
+      if (r.messages.length) {
+        lastRef.current = r.messages[r.messages.length - 1].id;
+        setMsgs((m) => { const have = new Set(m.map((y) => y.id)); return [...m, ...r.messages.filter((x) => !have.has(x.id))]; });
+      }
+      setSeen(r.seenUpTo);
+      if (!r.more) break;
+    }
+  });
 
   useLayoutEffect(() => {
     const el = scroller.current;

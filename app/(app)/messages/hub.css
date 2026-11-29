@@ -1,0 +1,51 @@
+/* The Messages hub (hub.tsx), option A "one list": the list of projects and people beside the open conversation.
+   Builds on the .dm frame in app/globals.css (two columns, one at a time on phones). */
+.dm.hub{grid-template-columns:minmax(300px,360px) minmax(0,1fr)}
+.hub-list{gap:10px;padding:14px 10px 10px;background:var(--sunk)}
+.hub-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 6px}
+.hub-head h1{margin:0}
+.hub-search{display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 12px;min-height:42px;border-radius:var(--r-sm);background:var(--surface2);color:var(--muted)}
+.hub-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--ink);font:inherit;outline:none;padding:0;min-height:40px;box-shadow:none}
+.hub-search input:focus{border:0;box-shadow:none}
+.hub-search:focus-within{box-shadow:0 0 0 2px var(--accent)}
+.hub-tabs{display:flex;gap:6px;padding:0 6px;flex-wrap:wrap}
+.hub-tabs button{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--line2);background:var(--pill);color:var(--ink);font:500 .88rem var(--body);cursor:pointer}
+.hub-tabs button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hub-tabs button .mono{margin-left:4px;font-size:.75rem}
+.hub-rows{display:flex;flex-direction:column;gap:2px;overflow-y:auto;min-height:0;flex:1}
+.hub-row{display:flex;align-items:center;gap:12px;padding:10px 10px;border-radius:12px;color:var(--ink);text-decoration:none;min-height:60px}
+.hub-row:hover{background:var(--surface);text-decoration:none}
+.hub-row.on{background:var(--pill)}
+.hub-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.hub-row-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hub-row-top,.hub-row-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.hub-row-top b{font-weight:600;min-width:0}
+.hub-row-top time{flex:none;font-size:.75rem;color:var(--muted)}
+.hub-preview{flex:1;min-width:0;color:var(--muted);font-size:.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hub-row.unread .hub-preview{color:var(--ink)}
+.hub-count{flex:none;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--mark);color:var(--mark-ink);font:600 .72rem/20px var(--mono);text-align:center}
+.hub-muted{flex:none;color:var(--muted)}
+.hub-empty{padding:8px 10px}
+.hub-sub{margin:10px 10px 2px;font-size:.75rem;color:var(--muted)}
+.hub-picon{font-size:1.05rem;border-radius:10px}
+.hub-pane{display:flex;flex-direction:column;min-height:0;min-width:0}
+.hub-pane>.chat-wrap,.hub-pane>.chat{flex:1}
+.hub-conv{min-height:0}
+.hub-phead{flex-wrap:wrap;row-gap:6px}
+.hub-phead-who{display:flex;flex-direction:column;flex:1;min-width:120px}
+.hub-phead-who b{font-weight:600}
+.hub-plink{color:var(--ink);text-decoration:none;min-width:0}
+.hub-plink:hover b{text-decoration:underline}
+.hub-pacts{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.hub-pacts .btn.sm{white-space:nowrap}
+.hub-mute{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.hub-mute select{width:auto;min-height:34px;padding:4px 34px 4px 12px;font-size:.85rem;border-radius:var(--r-pill)}
+.hub-back-text{font-size:.9rem}
+@media (max-width:1024px){.hub-wide{display:none}}
+@media (max-width:760px){
+  .dm.hub{grid-template-columns:1fr}
+  /* Phones: the project and its team on the first line, its tools on a second. */
+  .hub-pacts{flex-basis:100%;justify-content:flex-start}
+  .hub-phead .btn.sm{min-height:36px;padding:0 12px}
+}
+@media (prefers-reduced-motion:reduce){.hub-row{transition:none}}

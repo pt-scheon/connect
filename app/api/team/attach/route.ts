@@ -5,6 +5,8 @@ import { isMember } from "@/lib/college";
 import { allow } from "@/lib/notify";
 import { LIMITS, cleanName, save, sizeText, sniff } from "@/lib/files";
 import { markTeamRead, teamAccess, teamMessages, teamRecipients } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
+import { alertable } from "@/lib/hub";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +45,8 @@ export async function POST(req: Request) {
      VALUES (?,?,?,'image',?,?,?,?,?,?,?)`,
     p.id, me.id, caption, key, cleanName(file.name, t.ext), t.mime, bytes.length, dim("w"), dim("h"), now()).lastInsertRowid);
   markTeamRead(p.id, me.id);
-  for (const to of teamRecipients(p.id, me.id))
+  publishTeam(p.id);
+  for (const to of alertable(p.id, teamRecipients(p.id, me.id)))
     void push(to, { type: "team", project: p.id, title: String(get("SELECT name FROM projects WHERE id=?", p.id)?.name ?? "Team chat"), text: `${me.name} sent a photo${caption ? `: ${caption.slice(0, 100)}` : ""}`, url: `/projects/${p.id}/chat` });
   return Response.json({ message: teamMessages(p.id, me.id, id - 1, 1)[0] });
 }

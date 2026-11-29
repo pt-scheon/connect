@@ -8,6 +8,7 @@ import { isMember } from "@/lib/college";
 import { allow, notify } from "@/lib/notify";
 import { canMessage, dmPage, type Msg } from "@/lib/chat";
 import { pushMessage } from "@/lib/push";
+import { publish } from "@/lib/realtime";
 export type { Msg } from "@/lib/chat";
 
 /* Direct messages between people at the same college. Both sides must be verified members of it,
@@ -33,7 +34,8 @@ export async function loadChat(other: number, after: number): Promise<{ messages
   const me = await meOrNull();
   const them = me ? partner(me, other) : undefined;
   if (!me || !them) return { error: "You cannot message this person." };
-  run("UPDATE messages SET seen=1 WHERE from_id=? AND to_id=? AND seen=0", other, me.id);
+  // Their "Seen" and your unread count change when you read; both sides' tabs hear about it.
+  if (run("UPDATE messages SET seen=1 WHERE from_id=? AND to_id=? AND seen=0", other, me.id).changes) publish([me.id, other]);
   // Someone anonymous never shows "Seen": when they read a message stays theirs to know.
   const seenUpTo = them.anon ? 0 : get("SELECT MAX(id) n FROM messages WHERE from_id=? AND to_id=? AND seen=1", me.id, other)?.n ?? 0;
   return { ...dmPage(me.id, other, { after: Math.max(0, Math.trunc(Number(after)) || 0), limit: 200 }), seenUpTo };
@@ -60,6 +62,7 @@ export async function sendMessage(to: number, text: string): Promise<{ message: 
   const id = Number(run("INSERT INTO messages (from_id, to_id, text, created_at) VALUES (?,?,?,?)", me!.id, to, body, now()).lastInsertRowid);
   if (first) notify(to, "sent you a message", `/messages/${me!.id}`, me!.id);
   pushMessage(to, me!, body);
+  publish([me!.id, to]);
   return { message: rows(me!, to, id - 1, 1)[0] };
 }
 
@@ -81,6 +84,7 @@ export async function sendShare(fd: FormData) {
     run("DELETE FROM shares WHERE id=?", sh.id);
   })();
   pushMessage(to, me, files.length ? `📎 Sent ${files.length === 1 ? files[0].name : `${files.length} files`}` : sh.text ?? "");
+  publish([me.id, to]);
   revalidatePath("/", "layout");
   redirect(`/messages/${to}`);
 }
@@ -96,6 +100,7 @@ export async function shareProject(to: number, projectId: number): Promise<{ mes
   const id = Number(run("INSERT INTO messages (from_id, to_id, text, kind, project_id, created_at) VALUES (?,?,?,?,?,?)",
     me!.id, to, p.pitch, "project", p.id, now()).lastInsertRowid);
   pushMessage(to, me!, `🚀 Shared ${p.name}`);
+  publish([me!.id, to]);
   return { message: rows(me!, to, id - 1, 1)[0] };
 }
 
@@ -123,6 +128,7 @@ export async function inviteToProject(fd: FormData) {
     notify(to, `invited you to apply for ${r.title} on ${r.name}`, `/projects/${r.pid}`, me.id);
   })();
   pushMessage(to, me, `Invited you to join ${r.name} as ${r.title}`);
+  publish([me.id, to]);
   revalidatePath("/", "layout");
   redirect(`/messages/${to}?ok=${encodeURIComponent(`Invited ${them!.name.split(" ")[0]} to ${r.name}.`)}`);
 }
