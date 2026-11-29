@@ -2,6 +2,7 @@
 
 import { Go } from "@/components/shell/go";
 import { usePathname } from "next/navigation";
+import { useUnread } from "@/app/live";
 
 /* Phone-only tab bar: the five places people go most, within thumb reach. The header's menu holds the rest. */
 const ICONS: Record<string, React.ReactNode> = {
@@ -12,8 +13,10 @@ const ICONS: Record<string, React.ReactNode> = {
   you: <><circle cx="12" cy="8" r="4" /><path d="M4 21c.8-4 4-6.5 8-6.5s7.2 2.5 8 6.5" /></>,
 };
 
-export function BottomNav({ me, dms, unread }: { me: number; dms: number; unread: number }) {
+export function BottomNav({ me, dms: firstDms, unread: firstUnread }: { me: number; dms: number; unread: number }) {
   const path = usePathname();
+  // Direct and project messages together, and the inbox, kept live by the tab's stream.
+  const { messages: dms, inbox: unread } = useUnread({ messages: firstDms, inbox: firstUnread });
   const items: [key: string, href: string, label: string, count: number, on: boolean][] = [
     ["work", "/work", "Work", 0, path.startsWith("/work") || path.startsWith("/projects")],
     ["people", "/people", "People", 0, path.startsWith("/people") || (path.startsWith("/u/") && path !== `/u/${me}`)],
@@ -24,12 +27,13 @@ export function BottomNav({ me, dms, unread }: { me: number; dms: number; unread
   return (
     <nav className="bottom-nav" aria-label="Main">
       {items.map(([key, href, label, count, on]) => (
-        <Go signedIn key={key} href={href} aria-current={on ? "page" : undefined} aria-label={count ? `${label}, ${count} unread` : label}>
+        <Go signedIn key={key} href={href} aria-current={on ? "page" : undefined}>
           <span className="bn-icon">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[key]}</svg>
-            {count > 0 && <b>{count > 9 ? "9+" : count}</b>}
+            {count > 0 && <b aria-hidden="true">{count > 9 ? "9+" : count}</b>}
           </span>
           <span className="bn-label">{label}</span>
+          {count > 0 && <span className="sr-only">, {count} unread</span>}
         </Go>
       ))}
     </nav>

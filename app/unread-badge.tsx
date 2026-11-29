@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect } from "react";
+import { useUnread } from "@/app/live";
 
 /* Shows the number of unread messages and inbox entries in the browser tab ("(3) Projects · Connect") and, when
    Connect is installed on a phone or computer, as a badge on its app icon. Keeps out of the way of the call
    screen's own "📞" mark at the start of the title. */
-export function UnreadBadge({ count }: { count: number }) {
+export function UnreadBadge({ messages, inbox }: { messages: number; inbox: number }) {
+  const live = useUnread({ messages, inbox });
+  const count = live.messages + live.inbox;
   useEffect(() => {
     const mark = count > 0 ? `(${count > 99 ? "99+" : count}) ` : "";
     const apply = () => {

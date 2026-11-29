@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { chooseCamera, nextCamera, type Cam } from "@/app/calls/camera";
 import { disguise } from "@/app/calls/voice";
 import { Face, RoleTag, type Mate } from "./team-ui";
+import { liveDevice, onLive } from "@/app/live";
 
 /* A team call. Every browser in the call connects straight to every other one (a "mesh"); the server only passes
    the connection details on (app/api/team-call). Whoever joins calls everyone already in, so two people never call
@@ -17,7 +18,6 @@ type Signal = { type: string; from: { user: number; device: string } | null; pay
 const SIZE = { width: { ideal: 960 }, height: { ideal: 540 } };
 const CAM_KEY = "connect-camera";
 const key = (p: { user: number; device: string }) => `${p.user}:${p.device}`;
-const newDevice = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
 const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 async function cameras(): Promise<Cam[]> {
   try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && d.deviceId); } catch { return []; }
@@ -64,7 +64,7 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
   const device = useRef(""), callId = useRef(0), ice = useRef<RTCIceServer[]>([]);
   const local = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<string, Entry>());
-  const es = useRef<EventSource | null>(null);
+  const offLive = useRef<() => void>(() => {});
   const media = useRef({ mic: true, cam: video && !anon });
   const voiceStop = useRef<() => void>(() => {});
   const closed = useRef(false);
@@ -79,7 +79,8 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
   useEffect(() => {
     let alive = true;
     closed.current = false;
-    device.current = newDevice();
+    // The tab's id on its one live stream (app/live.tsx): signals for this call arrive there.
+    device.current = liveDevice();
     const myDevice = device.current;
     const post = (body: Record<string, unknown>) => fetch("/api/team-call", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, device: myDevice }),
@@ -119,7 +120,7 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
     const cleanup = () => {
       if (closed.current) return;
       closed.current = true;
-      es.current?.close(); es.current = null;
+      offLive.current(); offLive.current = () => {};
       pcs.current.forEach((e) => e.pc.close()); pcs.current.clear();
       local.current?.getTracks().forEach((t) => t.stop()); local.current = null;
       voiceStop.current(); voiceStop.current = () => {};
@@ -129,6 +130,7 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
 
     const onSignal = async (d: Signal) => {
       if (d.type === "ended") return finish("The call ended.");
+      if (d.type === "removed") return finish("You are no longer on this team, so you left its call.");
       if (d.type === "gone" || d.type === "replaced") return finish("You joined this call from another tab or device.");
       const from = d.from!;
       if (d.type === "joined") { upsert({ ...(d.payload as PeerInfo), state: "connecting" }); return; }
@@ -178,11 +180,11 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
       if (!alive) { if (r.call) void post({ action: "leave", call: r.call }); return; }
       if (r.error) return finish(r.error);
       callId.current = r.call; ice.current = r.ice ?? [];
-      const src = new EventSource(`/api/team-call/events?call=${r.call}&device=${myDevice}`);
-      es.current = src;
       let chain = Promise.resolve();
-      src.addEventListener("team", (ev) => {
-        let d: Signal; try { d = JSON.parse((ev as MessageEvent).data); } catch { return; }
+      offLive.current = onLive("team", (data) => {
+        const d = data as Signal & { call?: number };
+        // Only this call's signals (an old call's last words can still be on their way).
+        if (d.call && d.call !== callId.current) return;
         chain = chain.then(() => onSignal(d)).catch(() => {});
       });
       setPhase("live");

@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
-import { loadChat, sendMessage, shareProject, type Msg } from "@/app/chat-actions";
-import { ShareFile, VoiceNote, VoiceRecorder } from "./media";
+import { loadChat, loadOlderChat, sendMessage, shareProject, type Msg } from "@/app/chat-actions";
+import { FileIcon, ShareFile, VoiceNote, VoiceRecorder } from "./media";
 import { AVATAR } from "@/app/bits";
+import { usePull } from "@/app/live";
 
 type Person = { id: number; name: string; picture: string | null };
 
@@ -67,10 +68,6 @@ function upload(to: number, p: { file: File; w?: number; h?: number; voice?: boo
   });
 }
 
-function FileIcon({ type }: { type: string }) {
-  const label = type.includes("pdf") ? "PDF" : type.includes("word") ? "DOC" : type.includes("presentation") ? "PPT" : type.includes("sheet") ? "XLS" : "TXT";
-  return <span className={`file-ico ${label.toLowerCase()}`} aria-hidden="true">{label}</span>;
-}
 
 const initials = (n: string) => n.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 function Face({ u, size = 36 }: { u: Person; size?: number }) {
@@ -89,11 +86,15 @@ function day(t: number) {
 }
 
 /* One conversation: bubbles grouped by day, new messages every few seconds, Enter to send. */
-export function Chat({ other, initial, initialSeen, canSend, reason, projects = [], callButtons, anon = false }: {
-  other: Person & { branch?: string }; initial: Msg[]; initialSeen: number; canSend: boolean; reason?: string;
+export function Chat({ other, initial, initialOlder = false, initialSeen, canSend, reason, projects = [], callButtons, anon = false }: {
+  other: Person & { branch?: string }; initial: Msg[]; initialOlder?: boolean; initialSeen: number; canSend: boolean; reason?: string;
   projects?: ShareableProject[]; callButtons?: React.ReactNode; anon?: boolean;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(initial);
+  const [older, setOlder] = useState(initialOlder);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true), keep = useRef<number | null>(null);
   const [seenUpTo, setSeen] = useState(initialSeen);
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
@@ -117,25 +118,37 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
   // Opening the chat marks its messages read; refresh once so the header badge drops.
   useEffect(() => { if (initial.some((m) => !m.mine)) router.refresh(); }, [other.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Check for new messages every 4 seconds while the tab is open.
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      if (document.hidden) return;
+  // New messages and "Seen" arrive when the tab's live stream says this conversation changed (app/live.tsx), and
+  // every 30 seconds besides. A tab that fell behind keeps asking for the next page until it has caught up, so
+  // nothing in between is skipped.
+  usePull(["dm", "reads"], async (alive) => {
+    for (let i = 0; i < 50; i++) {
       const r = await loadChat(other.id, lastRef.current);
-      if (!alive || "error" in r) return;
+      if (!alive() || "error" in r) return;
       if (r.messages.length) {
-        setMsgs((m) => [...m, ...r.messages.filter((x) => !m.some((y) => y.id === x.id))]);
-        if (r.messages.some((x) => !x.mine)) router.refresh();
+        lastRef.current = r.messages[r.messages.length - 1].id;
+        setMsgs((m) => { const have = new Set(m.map((y) => y.id)); return [...m, ...r.messages.filter((x) => !have.has(x.id))]; });
       }
       setSeen(r.seenUpTo);
-    };
-    const t = setInterval(tick, 4000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
-  }, [other.id, router]);
+      if (!r.more) break;
+    }
+  });
 
-  useLayoutEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs.length]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (keep.current != null && el) { el.scrollTop += el.scrollHeight - keep.current; keep.current = null; return; }
+    if (atEnd.current) end.current?.scrollIntoView({ block: "end" });
+  }, [msgs.length]);
+  const loadEarlier = async () => {
+    if (loadingOlder || !msgs.length) return;
+    setLoadingOlder(true);
+    const r = await loadOlderChat(other.id, msgs[0].id);
+    setLoadingOlder(false);
+    if ("error" in r) { setErr(r.error); return; }
+    keep.current = scroller.current?.scrollHeight ?? null;
+    setOlder(r.older);
+    setMsgs((m) => { const have = new Set(m.map((y) => y.id)); return [...r.messages.filter((x) => !have.has(x.id)), ...m]; });
+  };
 
   // Grow the box with what you type, up to five lines.
   useLayoutEffect(() => {
@@ -175,7 +188,7 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
       if (r.error || !r.message) { setErr(r.error ?? "Upload failed."); setFiles((x) => x.map((y) => (y.id === p.id ? { ...y, error: r.error } : y))); break; }
       caption = "";
       setText("");
-      setMsgs((m) => (m.some((x) => x.id === r.message!.id) ? m : [...m, r.message!]));
+      atEnd.current = true; setMsgs((m) => (m.some((x) => x.id === r.message!.id) ? m : [...m, r.message!]));
       drop(p.id);
     }
     setUploading(false);
@@ -189,7 +202,7 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
     const r = await upload(other.id, { file, voice: true, seconds }, "", () => {});
     setUploading(false);
     if (r.error || !r.message) { setErr(r.error ?? "Could not send the voice note."); return; }
-    setMsgs((m) => (m.some((x) => x.id === r.message!.id) ? m : [...m, r.message!]));
+    atEnd.current = true; setMsgs((m) => (m.some((x) => x.id === r.message!.id) ? m : [...m, r.message!]));
     void p;
   };
   const sendProject = (pid: number) => {
@@ -197,7 +210,7 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
     start(async () => {
       const r = await shareProject(other.id, pid);
       if ("error" in r) { setErr(r.error); return; }
-      setMsgs((m) => (m.some((x) => x.id === r.message.id) ? m : [...m, r.message]));
+      atEnd.current = true; setMsgs((m) => (m.some((x) => x.id === r.message.id) ? m : [...m, r.message]));
     });
   };
 
@@ -210,13 +223,77 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
       const r = await sendMessage(other.id, body);
       if ("error" in r) { setErr(r.error); return; }
       setText("");
-      setMsgs((m) => (m.some((x) => x.id === r.message.id) ? m : [...m, r.message]));
+      atEnd.current = true; setMsgs((m) => (m.some((x) => x.id === r.message.id) ? m : [...m, r.message]));
       box.current?.focus();
     });
   };
 
   const lastMine = useMemo(() => [...msgs].reverse().find((m) => m.mine)?.id ?? 0, [msgs]);
-  let prevDay = "";
+  // Built only when the messages change, not on every key typed: a long history would make typing lag.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const list = useMemo(() => { let prevDay = ""; return msgs.map((m, i) => {
+            const d = day(m.created_at), showDay = d !== prevDay;
+            prevDay = d;
+            const next = msgs[i + 1];
+            const tail = !next || next.mine !== m.mine || day(next.created_at) !== d || next.created_at - m.created_at > 300;
+            return (
+              <div key={m.id}>
+                {showDay && <div className="chat-day"><span>{d}</span></div>}
+                <div className={`bubble-row ${m.mine ? "mine" : ""} ${tail ? "tail" : ""}`}>
+                  {!m.mine && (tail ? <Face u={other} size={28} /> : <span style={{ width: 28, flex: "none" }} />)}
+                  {m.kind === "invite" || m.kind === "project" ? (
+                    <div className={`invite-card ${m.kind}`}>
+                      <span className="label">{m.kind === "invite" ? "Project invite" : "Shared a project"}</span>
+                      <b>{m.project_name ?? "A project"}</b>
+                      <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.text}</span>
+                      {m.project_id && <Link className="btn sm" href={`/projects/${m.project_id}`}>{m.mine || m.kind === "project" ? "Open project" : "See the project and ask to join"}</Link>}
+                      <span className="bubble-time">{time(m.created_at)}</span>
+                    </div>
+                  ) : m.kind === "call" ? (
+                    <div className="call-log"><span aria-hidden="true">{/video/i.test(m.text) ? "🎥" : "📞"}</span>{m.text}<span className="bubble-time">{time(m.created_at)}</span></div>
+                  ) : m.file && m.kind === "voice" ? (
+                    <div className="file-msg"><VoiceNote src={`/api/files/${m.file.key}`} seconds={m.file.secs} mine={m.mine} /><span className="bubble-time">{time(m.created_at)}</span></div>
+                  ) : m.file && m.kind === "video" ? (
+                    <div className="photo-msg">
+                      <video className="video" src={`/api/files/${m.file.key}`} controls playsInline preload="metadata"
+                        width={m.file.w ?? undefined} height={m.file.h ?? undefined}
+                        style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
+                      {m.text && <div className="bubble caption">{m.text}</div>}
+                      <span className="bubble-time">{time(m.created_at)} · <ShareFile url={`/api/files/${m.file.key}`} name={m.file.name} type={m.file.type} className="linklike" /></span>
+                    </div>
+                  ) : m.file && m.kind === "image" ? (
+                    <div className="photo-msg">
+                      <button type="button" className="photo" onClick={() => setView(m)} aria-label={`Open photo ${m.file.name}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/files/${m.file.key}`} alt={m.text || m.file.name} loading="lazy"
+                          onLoad={() => { if (i >= msgs.length - 3) end.current?.scrollIntoView({ block: "end" }); }}
+                          width={m.file.w ?? undefined} height={m.file.h ?? undefined}
+                          style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
+                      </button>
+                      {m.text && <div className="bubble caption">{m.text}</div>}
+                      <span className="bubble-time">{time(m.created_at)}</span>
+                    </div>
+                  ) : m.file ? (
+                    <div className="file-msg">
+                      <a className="file-card" href={`/api/files/${m.file.key}`} target="_blank" rel="noopener">
+                        <FileIcon type={m.file.type} />
+                        <span className="stack" style={{ gap: 0, minWidth: 0 }}><b className="ellipsis">{m.file.name}</b><span className="small muted">{mb(m.file.size)}</span></span>
+                      </a>
+                      <span className="row nowrap file-acts"><a className="small file-dl" href={`/api/files/${m.file.key}?download=1`}>Download</a><ShareFile url={`/api/files/${m.file.key}`} name={m.file.name} type={m.file.type} className="linklike small" /></span>
+                      {m.text && <div className="bubble caption">{m.text}</div>}
+                      <span className="bubble-time">{time(m.created_at)}</span>
+                    </div>
+                  ) : (
+                    <div className="bubble" title={new Date(m.created_at * 1000).toLocaleString("en-IN")}>
+                      {m.text}
+                      <span className="bubble-time">{time(m.created_at)}</span>
+                    </div>
+                  )}
+                </div>
+                {m.mine && m.id === lastMine && <div className="seen">{seenUpTo >= m.id ? "Seen" : "Sent"}</div>}
+              </div>
+            );
+          }); }, [msgs, lastMine, seenUpTo, other.id, projects]);
 
   return (
     <section className={`chat ${dragging ? "dragging" : ""}`} aria-label={`Conversation with ${other.name}`}
@@ -233,7 +310,11 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
         {callButtons && <span className="chat-calls">{callButtons}</span>}
       </header>
 
-      <div className="chat-scroll" aria-live="polite">
+      <div className="chat-scroll" aria-live="polite" ref={scroller}
+        onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        {older && msgs.length > 0 && (
+          <button type="button" className="btn sm ghost tc-older" onClick={() => void loadEarlier()} disabled={loadingOlder}>{loadingOlder ? "Loading…" : "Load earlier messages"}</button>
+        )}
         {msgs.length === 0 && (
           <div className="chat-empty">
             <Face u={other} size={72} />
@@ -241,69 +322,7 @@ export function Chat({ other, initial, initialSeen, canSend, reason, projects = 
             <span className="small muted">Say hi. Ask what they are building, or pitch your project.</span>
           </div>
         )}
-        {msgs.map((m, i) => {
-          const d = day(m.created_at), showDay = d !== prevDay;
-          prevDay = d;
-          const next = msgs[i + 1];
-          const tail = !next || next.mine !== m.mine || day(next.created_at) !== d || next.created_at - m.created_at > 300;
-          return (
-            <div key={m.id}>
-              {showDay && <div className="chat-day"><span>{d}</span></div>}
-              <div className={`bubble-row ${m.mine ? "mine" : ""} ${tail ? "tail" : ""}`}>
-                {!m.mine && (tail ? <Face u={other} size={28} /> : <span style={{ width: 28, flex: "none" }} />)}
-                {m.kind === "invite" || m.kind === "project" ? (
-                  <div className={`invite-card ${m.kind}`}>
-                    <span className="label">{m.kind === "invite" ? "Project invite" : "Shared a project"}</span>
-                    <b>{m.project_name ?? "A project"}</b>
-                    <span className="small" style={{ whiteSpace: "pre-wrap" }}>{m.text}</span>
-                    {m.project_id && <Link className="btn sm" href={`/projects/${m.project_id}`}>{m.mine || m.kind === "project" ? "Open project" : "See the project and ask to join"}</Link>}
-                    <span className="bubble-time">{time(m.created_at)}</span>
-                  </div>
-                ) : m.kind === "call" ? (
-                  <div className="call-log"><span aria-hidden="true">{/video/i.test(m.text) ? "🎥" : "📞"}</span>{m.text}<span className="bubble-time">{time(m.created_at)}</span></div>
-                ) : m.file && m.kind === "voice" ? (
-                  <div className="file-msg"><VoiceNote src={`/api/files/${m.file.key}`} seconds={m.file.secs} mine={m.mine} /><span className="bubble-time">{time(m.created_at)}</span></div>
-                ) : m.file && m.kind === "video" ? (
-                  <div className="photo-msg">
-                    <video className="video" src={`/api/files/${m.file.key}`} controls playsInline preload="metadata"
-                      width={m.file.w ?? undefined} height={m.file.h ?? undefined}
-                      style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
-                    {m.text && <div className="bubble caption">{m.text}</div>}
-                    <span className="bubble-time">{time(m.created_at)} · <ShareFile url={`/api/files/${m.file.key}`} name={m.file.name} type={m.file.type} className="linklike" /></span>
-                  </div>
-                ) : m.file && m.kind === "image" ? (
-                  <div className="photo-msg">
-                    <button type="button" className="photo" onClick={() => setView(m)} aria-label={`Open photo ${m.file.name}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={`/api/files/${m.file.key}`} alt={m.text || m.file.name} loading="lazy"
-                        onLoad={() => { if (i >= msgs.length - 3) end.current?.scrollIntoView({ block: "end" }); }}
-                        width={m.file.w ?? undefined} height={m.file.h ?? undefined}
-                        style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
-                    </button>
-                    {m.text && <div className="bubble caption">{m.text}</div>}
-                    <span className="bubble-time">{time(m.created_at)}</span>
-                  </div>
-                ) : m.file ? (
-                  <div className="file-msg">
-                    <a className="file-card" href={`/api/files/${m.file.key}`} target="_blank" rel="noopener">
-                      <FileIcon type={m.file.type} />
-                      <span className="stack" style={{ gap: 0, minWidth: 0 }}><b className="ellipsis">{m.file.name}</b><span className="small muted">{mb(m.file.size)}</span></span>
-                    </a>
-                    <span className="row nowrap file-acts"><a className="small file-dl" href={`/api/files/${m.file.key}?download=1`}>Download</a><ShareFile url={`/api/files/${m.file.key}`} name={m.file.name} type={m.file.type} className="linklike small" /></span>
-                    {m.text && <div className="bubble caption">{m.text}</div>}
-                    <span className="bubble-time">{time(m.created_at)}</span>
-                  </div>
-                ) : (
-                  <div className="bubble" title={new Date(m.created_at * 1000).toLocaleString("en-IN")}>
-                    {m.text}
-                    <span className="bubble-time">{time(m.created_at)}</span>
-                  </div>
-                )}
-              </div>
-              {m.mine && m.id === lastMine && <div className="seen">{seenUpTo >= m.id ? "Seen" : "Sent"}</div>}
-            </div>
-          );
-        })}
+        {list}
         <div ref={end} />
       </div>
 

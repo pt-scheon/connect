@@ -16,7 +16,9 @@ import { addCollege, collegeById, collegeForEmail, isMember } from "@/lib/colleg
 import { domainOf, isEmail, isPublicMail, slugify } from "@/lib/domains";
 import { notify, logUpdate, allow, deviceName } from "@/lib/notify";
 import { CONSENT_COOKIE, CONSENT_DAYS } from "@/lib/consent";
-import { systemLine } from "@/lib/teamchat";
+import { deleteMessage, releaseReportedFile, systemLine } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
+import { dropFromCall } from "@/lib/teamspace";
 import { NAME } from "@/lib/identity";
 import { eraseAccount } from "@/lib/erase";
 import { resumeFacts, writeResume } from "@/lib/resume";
@@ -618,6 +620,7 @@ export async function voteGone(fd: FormData) {
       run("DELETE FROM gone_votes WHERE project_id=? AND (target_id=? OR voter_id=?)", p!.id, target, target);
       notify(target, `Your team removed you from ${p!.name}. Your stake is lost.`, `/projects/${p!.id}`);
       systemLine(p!.id, `${NAME} was removed by the team`, target);
+      dropFromCall(p!.id, target);
       msg = "Removed from the team. Their stake is lost.";
     }
   })();
@@ -630,6 +633,7 @@ export async function leaveProject(fd: FormData) {
   if (p!.lead_id === me.id) fail("You are the lead. Drop the project instead.");
   run("UPDATE members SET status='left', left_at=? WHERE project_id=? AND user_id=?", now(), p!.id, me.id);
   systemLine(p!.id, `${NAME} left the team`, me.id);
+  dropFromCall(p!.id, me.id);
   done(back, "You left. This shows on your profile.");
 }
 export async function dropProject(fd: FormData) {
@@ -1140,8 +1144,15 @@ export async function closeReport(fd: FormData) {
   const result = s("result") === "upheld" ? "upheld" : "dismissed";
   const r = get("SELECT * FROM reports WHERE id=? AND college_id=? AND open=1", n("report"), me.college_id);
   if (!r) fail("That report is already closed.");
+  // A reported team chat message can be removed from the chat; it then shows "removed by a college admin".
+  let removedFrom = 0;
   db.transaction(() => {
     run("UPDATE reports SET open=0, result=? WHERE id=?", result, r.id);
+    if (r.kind === "team_message" && result === "upheld" && s("revoke") === "remove") {
+      let project = 0;
+      try { project = Number(JSON.parse(r.snapshot ?? "null")?.project) || 0; } catch { project = 0; }
+      if (project && get("SELECT 1 FROM projects WHERE id=? AND college_id=?", project, me.college_id) && !deleteMessage(project, me.id, r.target_id, "admin")) removedFrom = project;
+    }
     // Upholding can also take back what the cheating earned: the person's vouches, or a project's split.
     const revoke = s("revoke");
     if (result === "upheld" && ((revoke === "vouches" && r.kind === "user") || (revoke === "split" && r.kind === "project")))
@@ -1159,6 +1170,8 @@ export async function closeReport(fd: FormData) {
       }
     }
   })();
+  if (removedFrom) publishTeam(removedFrom);
+  if (r.kind === "team_message" && r.file_key) releaseReportedFile(r.file_key);
   done(back, result === "upheld" ? "Report upheld." : "Report dismissed.");
 }
 

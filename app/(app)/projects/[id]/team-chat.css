@@ -1,0 +1,139 @@
+/* Team chat (team-chat.tsx, team-message.tsx, mention-box.tsx). Loaded wherever the chat shows: the team space and
+   the Messages hub. */
+.person-link{display:inline-flex;align-items:center;gap:6px;color:inherit;text-decoration:none;min-width:0}
+.person-link:hover b{text-decoration:underline}
+.team-who .person-link b{font-weight:600}
+a.roster-chip{color:var(--ink);text-decoration:none}
+a.roster-chip:hover{text-decoration:none;background:var(--pill)}
+
+/* The top row: the team, and search. */
+.tchat-top{display:flex;align-items:center;gap:4px;min-height:44px;padding-right:8px;border-bottom:1px solid var(--line)}
+.tchat-top .team-roster{flex:1;min-width:0;border-bottom:0}
+.tchat-float{position:absolute;top:8px;right:14px;z-index:5}
+.tchat-float .tchat-search-btn{background:color-mix(in srgb,var(--surface2) 88%,transparent);border:1px solid var(--line);color:var(--ink)}
+.tchat-search-btn{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:50%;border:0;background:transparent;color:var(--muted);cursor:pointer}
+.tchat-search-btn:hover,.tchat-search-btn:focus-visible{color:var(--ink);background:var(--sunk)}
+.tchat-search{flex:1;display:flex;align-items:center;gap:8px;padding:6px 0 6px 12px;min-width:0}
+.tchat-search input{min-height:36px;padding:6px 14px;border-radius:var(--r-pill)}
+.tchat-hits{max-height:min(45vh,360px);overflow:auto;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--surface)}
+.tchat-hits>.small{display:block;padding:8px 10px}
+.tchat-hits ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.tchat-hits button{width:100%;display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.tchat-hits button:hover,.tchat-hits button:focus-visible{background:var(--sunk)}
+.tchat-hits .ellipsis{max-width:100%}
+
+/* Pinned messages. */
+.pin-bar{border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--yellow) 8%,var(--surface))}
+.pin-top{display:flex;align-items:center;gap:8px;width:100%;padding:8px 16px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:.86rem;text-align:left;cursor:pointer;min-height:40px}
+.pin-top .ellipsis{flex:1;min-width:0}
+.pin-count{flex:none}
+.pin-list{list-style:none;margin:0;padding:0 8px 8px;display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto}
+.pin-list li{display:flex;align-items:center;gap:8px;padding:2px 8px;border-radius:10px}
+.pin-list li:hover{background:var(--sunk)}
+.pin-go{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;border:0;background:transparent;color:var(--ink);font:inherit;font-size:.86rem;text-align:left;padding:6px 0;cursor:pointer}
+.pin-go .ellipsis{max-width:100%}
+
+/* The messages, and the button back to the newest one. */
+.tchat-pane{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.tchat-latest{position:absolute;right:16px;bottom:12px;z-index:4;display:flex;align-items:center;gap:6px;height:40px;min-width:40px;padding:0 12px;border-radius:99px;
+  border:1px solid var(--line);background:var(--surface2);color:var(--ink);box-shadow:0 6px 18px rgb(0 0 0 / .35);cursor:pointer}
+.tchat-latest b{font:600 .75rem var(--mono);color:var(--mark-ink);background:var(--mark);border-radius:99px;padding:1px 7px}
+.msg-body{display:flex;flex-direction:column;gap:3px;max-width:min(520px,76%);min-width:0}
+.bubble-row.mine .msg-body{align-items:flex-end}
+.msg-body>.bubble{max-width:100%}
+.msg-body>.photo-msg,.msg-body>.file-msg{max-width:min(340px,100%)}
+.mention{font-weight:600;color:var(--accent)}
+.bubble-row.mine .mention{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.bubble a{color:inherit;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.bubble.mentions-me{border-color:color-mix(in srgb,var(--accent) 70%,transparent);background:color-mix(in srgb,var(--accent) 12%,var(--surface2))}
+.bubble.deleted,.bubble.folded{font-style:italic;color:var(--muted);background:transparent;border-style:dashed}
+.bubble-row.mine .bubble.deleted{background:transparent;color:var(--muted);border-color:var(--line)}
+.bubble.folded .linklike{font-style:normal}
+.msg-quote{display:flex;flex-direction:column;align-items:flex-start;width:100%;max-width:100%;margin:0 0 6px;padding:5px 9px;border:0;border-left:3px solid var(--accent);border-radius:8px;
+  background:color-mix(in srgb,var(--ink) 7%,transparent);color:inherit;font:inherit;font-size:.82rem;line-height:1.35;text-align:left;cursor:pointer;white-space:normal}
+.msg-quote b{font-weight:600;font-size:.78rem}
+.msg-quote .ellipsis{max-width:100%;opacity:.85}
+.bubble-row.mine .msg-quote{border-left-color:var(--mark-ink);background:rgb(0 0 0 / .18)}
+.photo-msg>.msg-quote,.file-msg>.msg-quote{margin:0;background:var(--surface2);border:1px solid var(--line);border-left:3px solid var(--accent)}
+.tm-flash .bubble,.tm-flash .photo-msg,.tm-flash .file-msg{animation:tm-flash 1.8s ease-out}
+@keyframes tm-flash{0%,40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--yellow) 70%,transparent)}100%{box-shadow:0 0 0 0 transparent}}
+
+/* A task or page the message points to, as it is now. */
+.msg-card{display:flex;align-items:center;gap:10px;min-width:min(220px,100%);max-width:min(340px,100%);padding:9px 12px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none}
+a.msg-card:hover{border-color:var(--accent);text-decoration:none}
+.msg-card.gone{opacity:.7}
+.bubble-time.card-time{color:var(--muted);opacity:1;padding:0 6px}
+.msg-card-kind{flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:9px;background:var(--sunk);font-size:1rem}
+.msg-card-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.msg-card-main .ellipsis{max-width:100%}
+.msg-card-status{font-weight:600;color:var(--muted)}
+.msg-card-status.doing{color:var(--accent)}
+.msg-card-status.blocked{color:var(--bad)}
+.msg-card-status.review{color:var(--warn)}
+.msg-card-status.done{color:var(--ok)}
+
+/* Reactions. */
+.msg-reacts{display:flex;flex-wrap:wrap;gap:4px}
+.msg-reacts button{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 9px;border-radius:99px;border:1px solid var(--line);background:var(--surface2);color:var(--ink);font:500 .8rem var(--body);cursor:pointer}
+.msg-reacts button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--surface2))}
+
+/* The ⋯ button beside each message and its menu. */
+.msg-tools{position:relative;flex:none;align-self:center}
+.msg-more{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;border:0;background:transparent;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s}
+.bubble-row:hover .msg-more,.bubble-row:focus-within .msg-more,.msg-more[aria-expanded="true"]{opacity:1}
+.msg-more:hover,.msg-more[aria-expanded="true"]{background:var(--sunk);color:var(--ink)}
+@media (hover:none){.msg-more{opacity:.6}}
+.msg-menu{position:absolute;z-index:20;bottom:calc(100% + 4px);left:0;width:max-content;min-width:224px;max-width:min(280px,78vw);padding:6px;border-radius:14px;border:1px solid var(--line);
+  background:var(--surface);box-shadow:0 12px 32px rgb(0 0 0 / .45);display:flex;flex-direction:column;gap:2px}
+.bubble-row:not(.mine) .msg-menu{left:auto;right:0}
+.msg-menu>button{display:flex;align-items:center;min-height:38px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:inherit;font-size:.9rem;text-align:left;cursor:pointer}
+.msg-menu>button:hover{background:var(--sunk)}
+.msg-menu button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent)}
+.msg-menu>button.neg{color:var(--bad)}
+.msg-emoji{display:flex;justify-content:space-between;gap:2px;padding:2px 2px 6px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.msg-emoji button{width:34px;height:34px;display:grid;place-items:center;border-radius:50%;border:0;background:transparent;font-size:1.15rem;cursor:pointer}
+.msg-emoji button:hover{background:var(--sunk)}
+.msg-emoji button.on{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.msg-confirm{display:flex;flex-direction:column;gap:8px;padding:6px 8px}
+@media (max-width:640px){
+  /* Phones: a sheet along the bottom of the screen, over a dimmed page. */
+  .msg-menu{position:fixed;left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom));top:auto;width:auto;max-width:none;z-index:60;padding:10px;border-radius:18px;
+    box-shadow:0 0 0 100vmax rgb(0 0 0 / .55),0 12px 32px rgb(0 0 0 / .45)}
+  .bubble-row:not(.mine) .msg-menu{left:8px;right:8px}
+  .msg-menu>button{min-height:44px;font-size:1rem}
+  .msg-emoji button{width:42px;height:42px;font-size:1.3rem}
+}
+
+/* New messages, typing, sending. */
+.chat-unread{display:flex;align-items:center;gap:10px;margin:12px 0 6px;color:var(--accent);font:600 .75rem var(--body)}
+.chat-unread::before,.chat-unread::after{content:"";flex:1;height:1px;background:color-mix(in srgb,var(--accent) 55%,transparent)}
+.chat-typing{font-size:.8rem;color:var(--muted);padding:4px 40px 2px}
+.msg.pending .bubble{opacity:.75}
+.msg.pending .bubble.failed{opacity:1;background:transparent;color:var(--ink);border:1px solid var(--bad)}
+.out-acts{color:var(--bad);text-align:right}
+.chat-note{flex-basis:100%;padding-left:6px;color:var(--ok)}
+
+/* The box: replying or editing, mentions. */
+.compose-bar{flex-basis:100%;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-radius:12px;border-left:3px solid var(--accent);background:var(--sunk)}
+.compose-bar .ellipsis{flex:1;min-width:0}
+.compose-bar .tray-x{position:static;flex:none;width:28px;height:28px}
+.mention-wrap{position:relative;flex:1;display:flex;min-width:0}
+.mention-list{position:absolute;left:0;bottom:calc(100% + 6px);z-index:15;list-style:none;margin:0;padding:6px;min-width:min(260px,100%);max-width:100%;border-radius:14px;border:1px solid var(--line);
+  background:var(--surface);box-shadow:0 12px 32px rgb(0 0 0 / .45)}
+.mention-list li{display:flex;align-items:baseline;gap:8px;padding:8px 10px;border-radius:9px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mention-list li.on{background:var(--sunk)}
+
+/* Reporting a message. */
+.modal-back{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:16px;background:rgb(0 0 0 / .6)}
+.modal-card{width:min(440px,100%);max-height:calc(100dvh - 32px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--surface)}
+.modal-card h2{margin:0;font-size:1.1rem}
+.modal-card fieldset{margin:0;padding:0;border:0}
+.modal-card legend{margin-bottom:4px}
+.report-opt{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
+.report-opt input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--mark)}
+.report-quote{margin:0;padding:8px 12px;border-left:3px solid var(--line);border-radius:8px;background:var(--sunk);display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+
+@media (prefers-reduced-motion:reduce){
+  .msg-more{transition:none}
+  .tm-flash .bubble,.tm-flash .photo-msg,.tm-flash .file-msg{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--yellow) 70%,transparent)}
+}

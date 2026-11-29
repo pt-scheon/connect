@@ -308,10 +308,10 @@ test("every table, and every column about the person, has been decided", async (
   const { TABLES } = await import("../lib/db");
   const erased = ["users", "codes", "requests", "claims", "club_members", "identities", "notifications", "updates", "messages", "voice_calls", "call_signals", "shares", "push_subs", "blocks",
     "comments", "follows", "feedback", "login_codes", "trusted_devices", "project_seen", "review_invites", "evidence", "commissions", "commission_apps", "gifts", "activity", "proof_checks",
-    "team_messages", "team_reads", "team_pins", "team_tasks", "team_call_people", "team_signals"];
+    "team_messages", "team_reads", "team_pins", "team_tasks", "team_call_people", "team_signals", "team_reactions", "team_mentions", "team_prefs"];
   // The team's and the community's records, and what credit and teammates' signed history are worked out from.
   const kept = ["projects", "members", "roles", "proofs", "milestones", "reviews", "allocations", "gone_votes", "vouches", "clubs", "club_plans", "calls", "applications", "grants", "grant_parts",
-    "reports", "colleges", "audits", "revoked", "review_log", "project_skills", "member_skills", "role_skills", "live_checks", "commission_skills", "commission_milestones", "team_notes", "team_calls"];
+    "reports", "colleges", "audits", "revoked", "review_log", "project_skills", "member_skills", "role_skills", "live_checks", "commission_skills", "commission_milestones", "team_notes", "team_calls", "team_task_events"];
   assert.deepEqual([...TABLES].sort(), [...erased, ...kept].sort(), "decide what deleting an account does to a new table");
 
   const w = await world({ anonymous: "switched" });

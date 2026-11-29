@@ -1,3 +1,4 @@
+import { publish } from "@/lib/realtime";
 import { currentUser, baseUrl } from "@/lib/auth";
 import { get, run, now, db } from "@/lib/db";
 import { canMessage, toMsg } from "@/lib/chat";
@@ -50,5 +51,6 @@ export async function POST(req: Request) {
     secs > 0 && secs < 3600 ? secs : null, now()).lastInsertRowid))();
   if (first) notify(to, `${NAME} sent you a ${{ image: "photo", video: "video", voice: "voice note", file: "file" }[t.kind]}`, `/messages/${me!.id}`, me!.id);
   pushMessage(to, me!, caption || { image: "📷 Photo", video: "🎬 Video", voice: "🎙️ Voice note", file: `📎 ${file.name}` }[t.kind]);
+  publish([me!.id, to]);
   return Response.json({ message: toMsg(get("SELECT * FROM messages WHERE id=?", id), me!.id) });
 }

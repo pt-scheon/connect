@@ -9,7 +9,7 @@
     "seed": "tsx scripts/seed.ts && node scripts/sample-art.js",
     "typecheck": "tsc --noEmit",
     "export-data": "tsx scripts/export-data.ts",
-    "test": "tsx --test --import=./scripts/test-cleanup.js scripts/test.ts scripts/feed.test.ts scripts/clubs.test.ts scripts/proofcheck.test.ts scripts/camera.test.ts scripts/teamchat.test.ts scripts/identity.test.ts scripts/progress.test.ts scripts/public.test.ts scripts/account.test.ts scripts/names.test.ts scripts/backfill-names.test.ts scripts/deletion.test.ts scripts/db-path.test.ts",
+    "test": "tsx --test --import=./scripts/test-cleanup.js scripts/test.ts scripts/feed.test.ts scripts/clubs.test.ts scripts/proofcheck.test.ts scripts/camera.test.ts scripts/teamchat.test.ts scripts/identity.test.ts scripts/progress.test.ts scripts/public.test.ts scripts/account.test.ts scripts/names.test.ts scripts/backfill-names.test.ts scripts/deletion.test.ts scripts/db-path.test.ts scripts/teamfix.test.ts scripts/migration.test.ts scripts/hub.test.ts scripts/chat2.test.ts",
     "sample-art": "node scripts/sample-art.js",
     "setup": "node scripts/setup.js"
   },

@@ -1,7 +1,9 @@
 "use client";
 
+import { liveDevice, onLive } from "@/app/live";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tone } from "./tones";
+import { closeSystemNote, systemNote } from "./system-note";
 import { chooseCamera, nextCamera, type Cam } from "./camera";
 import { disguise } from "./voice";
 import { useRouter } from "next/navigation";
@@ -180,9 +182,14 @@ export function CallProvider({ anon = false }: { anon?: boolean }) {
       stopTone.current = tone("ring");
       navigator.vibrate?.([400, 200, 400, 200, 400]);
       if (!document.title.startsWith("📞")) document.title = "📞 " + document.title;
+      // In a background tab, a system notification too (same tag as the push for this call, so never two).
+      const from = pl.from as Peer;
+      systemNote(`${from.name} is calling`, pl.video ? "Incoming video call on Connect" : "Incoming voice call on Connect", `call-${ev.call}`,
+        `/messages/${from.id}?answer=${ev.call}`, { type: "call", id: ev.call, from, video: !!pl.video });
       return;
     }
     if (ev.call !== cur.id) return;
+    if (["taken", "ended", "accepted"].includes(ev.type)) closeSystemNote(`call-${ev.call}`);
     if (ev.type === "taken" && pl.device !== device.current && cur.phase === "incoming") { stopTone.current(); cleanup(); return; }
     if (ev.type === "ended") {
       const why = pl.status === "declined" ? "Declined" : pl.status === "missed" ? "No answer" : pl.status === "failed" ? "Call failed" : "Call ended";
@@ -220,12 +227,11 @@ export function CallProvider({ anon = false }: { anon?: boolean }) {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Listen for calls on every page while signed in.
+  // Listen for calls on every page while signed in, on the tab's one live stream (app/live.tsx), which knows this tab
+  // by the same id the call routes use.
   useEffect(() => {
-    device.current = (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).replace(/[^a-z0-9-]/gi, "").slice(0, 36);
-    const es = new EventSource(`/api/calls/events?device=${device.current}`);
-    es.addEventListener("call", (e) => void onEvent(JSON.parse((e as MessageEvent).data)));
-    return () => es.close();
+    device.current = liveDevice();
+    return onLive("call", (d) => void onEvent(d as Parameters<typeof onEvent>[0]));
   }, [onEvent]);
 
   // Starting a call from a CallButtons anywhere on the page.

@@ -1,0 +1,4 @@
+/* A reported team chat message on the admin page (reported-message.tsx). */
+.report-msg{padding:10px 0;border-top:1px solid var(--line)}
+.report-msg a{text-decoration:underline;text-underline-offset:2px}
+.report-msg .report-quote{margin:4px 0;padding:8px 12px;border-left:3px solid var(--accent);border-radius:8px;background:var(--sunk);display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}

@@ -1,6 +1,10 @@
 import crypto from "crypto";
 import { all, get, run, now, db, type Row } from "./db";
-import { systemLine } from "./teamchat";
+import { systemLine, teamAccess } from "./teamchat";
+import { alertable } from "./hub";
+import { namesFor, renderTokens, tokenIds } from "./mentions";
+import { shownName } from "./actors";
+import { allow } from "./notify";
 import { NAME } from "./identity";
 
 /* A project's team space, beside its team chat (lib/teamchat.ts): pinned messages, Notion-style notes, a task board
@@ -14,17 +18,25 @@ const short = (t: string, n = 60) => (t.length > n ? t.slice(0, n - 1) + "…" :
 export const MAX_PINS = 20;
 export type Pin = { id: number; text: string; image: boolean; from: string; by: string; at: number };
 
-export const pins = (projectId: number): Pin[] => all(
-  `SELECT t.id, t.text, t.kind, u.name from_name, u.deleted, b.name by_name, p.created_at at
-   FROM team_pins p JOIN team_messages t ON t.id=p.message_id AND t.project_id=p.project_id
-   LEFT JOIN users u ON u.id=t.user_id LEFT JOIN users b ON b.id=p.by_id
-   WHERE p.project_id=? ORDER BY p.created_at DESC LIMIT ?`, projectId, MAX_PINS,
-).map((r) => ({ id: r.id, text: r.text || (r.kind === "image" ? "Photo" : ""), image: r.kind === "image", from: r.deleted ? "Deleted user" : r.from_name ?? "Someone", by: r.by_name ?? "Someone", at: r.at }));
+const KIND_LABEL: Record<string, string> = { image: "Photo", video: "Video", voice: "Voice note", file: "File" };
+export function pins(projectId: number): Pin[] {
+  const rows = all(
+    `SELECT t.id, t.text, t.kind, t.file_name, u.name from_name, u.deleted, b.name by_name, b.deleted by_deleted, p.created_at at
+     FROM team_pins p JOIN team_messages t ON t.id=p.message_id AND t.project_id=p.project_id AND t.deleted_at IS NULL
+     LEFT JOIN users u ON u.id=t.user_id LEFT JOIN users b ON b.id=p.by_id
+     WHERE p.project_id=? ORDER BY p.created_at DESC LIMIT ?`, projectId, MAX_PINS);
+  // Mentions are stored as ids; a pin shows them with the names people have now.
+  const names = namesFor(rows.flatMap((r) => tokenIds(r.text)));
+  return rows.map((r) => ({
+    id: r.id, text: renderTokens(r.text, (id) => names.get(id)) || (r.kind === "file" ? r.file_name ?? "File" : KIND_LABEL[r.kind] ?? ""),
+    image: r.kind === "image", from: shownName(r.from_name, r.deleted), by: shownName(r.by_name, r.by_deleted), at: r.at,
+  }));
+}
 
 /* Pins or unpins a message. Returns why not, or null. */
 export function setPin(projectId: number, messageId: number, by: { id: number; name: string }, on: boolean): string | null {
-  const m = get("SELECT id, kind FROM team_messages WHERE id=? AND project_id=?", messageId, projectId);
-  if (!m || m.kind === "system") return "That message cannot be pinned.";
+  const m = get("SELECT id, kind, deleted_at FROM team_messages WHERE id=? AND project_id=?", messageId, projectId);
+  if (!m || m.kind === "system" || m.deleted_at) return "That message cannot be pinned.";
   const pinned = !!get("SELECT 1 FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId);
   if (on === pinned) return null;
   if (!on) { run("DELETE FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId); return null; }
@@ -112,8 +124,8 @@ export function noteGet(projectId: number, id: number): Note | null {
 export function noteCreate(projectId: number, userId: number, template = "blank"): number | { error: string } {
   if ((get("SELECT COUNT(*) n FROM team_notes WHERE project_id=? AND deleted_at IS NULL", projectId)?.n ?? 0) >= MAX_NOTES) return { error: `Up to ${MAX_NOTES} pages per project. Delete some first.` };
   const t = TEMPLATES[template] ?? TEMPLATES.blank, at = now();
-  return Number(run("INSERT INTO team_notes (project_id, title, icon, blocks, created_by, updated_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-    projectId, t.title(), t.icon, JSON.stringify(t.blocks()), userId, userId, at, at).lastInsertRowid);
+  return Number(run("INSERT INTO team_notes (project_id, title, icon, blocks, created_by, updated_by, editors, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    projectId, t.title(), t.icon, JSON.stringify(t.blocks()), userId, userId, `,${userId},`, at, at).lastInsertRowid);
 }
 
 /* Saves a page. `base` is the version the editor started from: if a teammate saved in between, nothing is overwritten
@@ -126,7 +138,9 @@ export function noteSave(projectId: number, id: number, userId: number, data: { 
   const title = data.title === undefined ? cur.title : String(data.title).replace(/\s+/g, " ").trim().slice(0, 120);
   const icon = data.icon === undefined ? cur.icon : cleanIcon(data.icon);
   const blocks = data.blocks === undefined ? cur.blocks : JSON.stringify(cleanBlocks(data.blocks));
-  run("UPDATE team_notes SET title=?, icon=?, blocks=?, version=version+1, updated_by=?, updated_at=? WHERE id=?", title, icon, blocks, userId, now(), id);
+  run(`UPDATE team_notes SET title=?, icon=?, blocks=?, version=version+1, updated_by=?, updated_at=?,
+       editors=CASE WHEN instr(COALESCE(editors, ','), ','||?||',')>0 THEN editors ELSE COALESCE(editors, ',')||?||',' END WHERE id=?`,
+    title, icon, blocks, userId, now(), userId, userId, id);
   return { version: cur.version + 1 };
 }
 export const noteImportant = (projectId: number, id: number, on: boolean) =>
@@ -138,72 +152,144 @@ export const noteTrash = (projectId: number, id: number, on: boolean) =>
 export const TASK_STATUSES: [id: "todo" | "doing" | "done", label: string][] = [["todo", "To do"], ["doing", "Doing"], ["done", "Done"]];
 export type TaskStatus = (typeof TASK_STATUSES)[number][0];
 export type Task = {
-  id: number; title: string; status: TaskStatus; position: number; due: string | null; done_at: number | null;
+  id: number; title: string; status: TaskStatus; position: number; due: string | null; done_at: number | null; version: number;
   assignee: { id: number; name: string; picture: string | null; role: string; gone: boolean } | null;
 };
+export type TrashedTask = { id: number; title: string; status: TaskStatus; deleted_at: number; deleted_by: string };
 export const MAX_TASKS = 500;
-/* Due dates are calendar days in India time, stored as days since 1970 and sent as "2026-11-21". */
+/* Edits a person can make in ten minutes: plenty for dragging a board around, not for a script. */
+export const TASK_EDITS = { max: 240, seconds: 600 };
+/* Due dates are calendar days in India time, stored as days since 1970 and sent as "2026-11-21". Only real days count:
+   31 February or month 13 is refused, never rolled into the next month. */
 export const dayFromDate = (s: unknown): number | null => {
   const m = String(s ?? "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
-  return Number.isFinite(t) ? Math.floor(t / 1000 / DAY) : null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+  return Math.floor(t.getTime() / 1000 / DAY);
 };
 export const dateFromDay = (d: number | null): string | null => (d == null ? null : new Date(d * DAY * 1000).toISOString().slice(0, 10));
 export const todayDay = () => Math.floor((now() + IST) / DAY);
 
-export const taskList = (projectId: number): Task[] => all(
-  `SELECT t.*, u.name, u.picture, u.deleted, m.role, m.status mstatus FROM team_tasks t
-   LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN members m ON m.project_id=t.project_id AND m.user_id=t.assignee_id
-   WHERE t.project_id=? ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 ELSE 2 END, t.position, t.id`, projectId,
-).map((r) => ({
-  id: r.id, title: r.title, status: r.status, position: r.position, due: dateFromDay(r.due), done_at: r.done_at,
+const TASK_SELECT = `SELECT t.*, u.name, u.picture, u.deleted, m.role, m.status mstatus FROM team_tasks t
+   LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN members m ON m.project_id=t.project_id AND m.user_id=t.assignee_id`;
+const toTask = (r: Row): Task => ({
+  id: r.id, title: r.title, status: r.status, position: r.position, due: dateFromDay(r.due), done_at: r.done_at, version: r.version ?? 1,
   assignee: r.assignee_id ? { id: r.assignee_id, name: r.deleted ? "Deleted user" : r.name ?? "Someone", picture: r.deleted ? null : r.picture ?? null, role: r.role || "Member", gone: r.mstatus !== "active" } : null,
-}));
+});
+
+/* The board. Tasks in the trash for over 30 days are deleted for good, with their history. */
+export function taskList(projectId: number): Task[] {
+  const old = now() - 30 * DAY;
+  run("DELETE FROM team_task_events WHERE task_id IN (SELECT id FROM team_tasks WHERE project_id=? AND deleted_at IS NOT NULL AND deleted_at<?)", projectId, old);
+  run("DELETE FROM team_tasks WHERE project_id=? AND deleted_at IS NOT NULL AND deleted_at<?", projectId, old);
+  return all(`${TASK_SELECT} WHERE t.project_id=? AND t.deleted_at IS NULL
+    ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 ELSE 2 END, t.position, t.id`, projectId).map(toTask);
+}
+export const taskGet = (projectId: number, id: number): Task | null => {
+  const r = get(`${TASK_SELECT} WHERE t.id=? AND t.project_id=? AND t.deleted_at IS NULL`, id, projectId);
+  return r ? toTask(r) : null;
+};
+export const taskTrash = (projectId: number): TrashedTask[] => all(
+  `SELECT t.id, t.title, t.status, t.deleted_at, u.name, u.deleted FROM team_tasks t LEFT JOIN users u ON u.id=t.deleted_by
+   WHERE t.project_id=? AND t.deleted_at IS NOT NULL ORDER BY t.deleted_at DESC`, projectId,
+).map((r) => ({ id: r.id, title: r.title, status: r.status, deleted_at: r.deleted_at, deleted_by: r.deleted ? "Deleted user" : r.name ?? "Someone" }));
 
 const isStatus = (s: unknown): s is TaskStatus => TASK_STATUSES.some(([id]) => id === s);
-const lastPos = (projectId: number, status: string) => (get("SELECT MAX(position) n FROM team_tasks WHERE project_id=? AND status=?", projectId, status)?.n ?? 0) as number;
+const lastPos = (projectId: number, status: string) => (get("SELECT MAX(position) n FROM team_tasks WHERE project_id=? AND status=? AND deleted_at IS NULL", projectId, status)?.n ?? 0) as number;
+const logTask = (taskId: number, projectId: number, userId: number | null, version: number, field: string, old: unknown, val: unknown) =>
+  run("INSERT INTO team_task_events (task_id, project_id, user_id, version, field, old, new, created_at) VALUES (?,?,?,?,?,?,?,?)",
+    taskId, projectId, userId, version, field, old == null ? null : String(old), val == null ? null : String(val), now());
 
 export function taskAdd(projectId: number, userId: number, title: unknown, status: unknown = "todo"): number | { error: string } {
   const t = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!t) return { error: "Give the task a name." };
-  if ((get("SELECT COUNT(*) n FROM team_tasks WHERE project_id=?", projectId)?.n ?? 0) >= MAX_TASKS) return { error: `Up to ${MAX_TASKS} tasks per project.` };
+  if ((get("SELECT COUNT(*) n FROM team_tasks WHERE project_id=? AND deleted_at IS NULL", projectId)?.n ?? 0) >= MAX_TASKS) return { error: `Up to ${MAX_TASKS} tasks per project.` };
   const st = isStatus(status) ? status : "todo", at = now();
-  return Number(run("INSERT INTO team_tasks (project_id, title, status, position, created_by, created_at, updated_at, done_at) VALUES (?,?,?,?,?,?,?,?)",
+  const id = Number(run("INSERT INTO team_tasks (project_id, title, status, position, created_by, created_at, updated_at, done_at) VALUES (?,?,?,?,?,?,?,?)",
     projectId, t, st, lastPos(projectId, st) + 1, userId, at, at, st === "done" ? at : null).lastInsertRowid);
+  logTask(id, projectId, userId, 1, "created", null, t);
+  return id;
 }
 
-/* Changes a task. The assignee must be on the team. Moving it sets where it lands: before `before`, or at the end. */
-export function taskUpdate(projectId: number, id: number, patch: { title?: unknown; status?: unknown; assignee?: unknown; due?: unknown; before?: unknown }): string | null {
-  const t = get("SELECT * FROM team_tasks WHERE id=? AND project_id=?", id, projectId);
-  if (!t) return "That task is gone.";
-  const sets: string[] = [], args: unknown[] = [];
+type Patch = { title?: unknown; status?: unknown; assignee?: unknown; due?: unknown; before?: unknown };
+/* Changes a task. The assignee must be on the team, and a due date must be a real day. Moving it sets where it lands:
+   before `before`, or at the end of its column.
+   `base` is the version the person's screen showed. If a teammate changed the same thing since, nothing is saved
+   and the task as it is now comes back as `conflict`, so the screen can show both; changes to other fields still land.
+   Each changed field goes into the task's history. */
+export function taskEdit(projectId: number, id: number, userId: number | null, patch: Patch, base?: number | null, o: { limit?: boolean } = {}):
+  { task: Task } | { error: string } | { conflict: Task } {
+  if (o.limit !== false && userId && !allow(`task-edit:${userId}`, TASK_EDITS.max, TASK_EDITS.seconds)) return { error: "You are changing tasks very fast. Wait a minute." };
+  const t = get("SELECT * FROM team_tasks WHERE id=? AND project_id=? AND deleted_at IS NULL", id, projectId);
+  if (!t) return { error: "That task is gone. A teammate may have deleted it." };
+  const sets: string[] = [], args: unknown[] = [], changes: [field: string, old: unknown, val: unknown][] = [];
   if (patch.title !== undefined) {
     const title = String(patch.title).replace(/\s+/g, " ").trim().slice(0, 200);
-    if (!title) return "Give the task a name.";
-    sets.push("title=?"); args.push(title);
+    if (!title) return { error: "Give the task a name." };
+    if (title !== t.title) { sets.push("title=?"); args.push(title); changes.push(["title", t.title, title]); }
   }
   if (patch.assignee !== undefined) {
     const a = patch.assignee === null || patch.assignee === "" ? null : Math.trunc(Number(patch.assignee)) || null;
-    if (a && !get("SELECT 1 FROM members WHERE project_id=? AND user_id=? AND status='active'", projectId, a)) return "Assign it to someone on the team.";
-    sets.push("assignee_id=?"); args.push(a);
+    if (a && !get("SELECT 1 FROM members WHERE project_id=? AND user_id=? AND status='active'", projectId, a)) return { error: "Assign it to someone on the team." };
+    if (a !== t.assignee_id) { sets.push("assignee_id=?"); args.push(a); changes.push(["assignee", t.assignee_id, a]); }
   }
-  if (patch.due !== undefined) { sets.push("due=?"); args.push(patch.due === null || patch.due === "" ? null : dayFromDate(patch.due)); }
+  if (patch.due !== undefined) {
+    let due: number | null = null;
+    if (patch.due !== null && patch.due !== "") {
+      due = dayFromDate(patch.due);
+      if (due == null) return { error: "That date does not exist. Pick a real day." };
+    }
+    if (due !== t.due) { sets.push("due=?"); args.push(due); changes.push(["due", dateFromDay(t.due), dateFromDay(due)]); }
+  }
   if (patch.status !== undefined || patch.before !== undefined) {
     const st = isStatus(patch.status) ? patch.status : t.status;
-    const before = patch.before == null ? null : get("SELECT id, position FROM team_tasks WHERE id=? AND project_id=? AND status=? AND id<>?", Math.trunc(Number(patch.before)) || 0, projectId, st, id);
+    const before = patch.before == null ? null : get("SELECT id, position FROM team_tasks WHERE id=? AND project_id=? AND status=? AND id<>? AND deleted_at IS NULL", Math.trunc(Number(patch.before)) || 0, projectId, st, id);
     let pos: number;
     if (before) {
-      const prev = get("SELECT MAX(position) n FROM team_tasks WHERE project_id=? AND status=? AND position<? AND id<>?", projectId, st, before.position, id)?.n;
+      const prev = get("SELECT MAX(position) n FROM team_tasks WHERE project_id=? AND status=? AND position<? AND id<>? AND deleted_at IS NULL", projectId, st, before.position, id)?.n;
       pos = prev == null ? before.position - 1 : (prev + before.position) / 2;
     } else pos = st === t.status && patch.before === undefined ? t.position : lastPos(projectId, st) + 1;
-    sets.push("status=?", "position=?", "done_at=?"); args.push(st, pos, st === "done" ? t.done_at ?? now() : null);
+    if (st !== t.status || pos !== t.position) {
+      sets.push("status=?", "position=?", "done_at=?"); args.push(st, pos, st === "done" ? t.done_at ?? now() : null);
+      if (st !== t.status) changes.push(["status", t.status, st]);
+      if (pos !== t.position) changes.push(["order", t.position, pos]);
+    }
   }
-  if (!sets.length) return null;
-  run(`UPDATE team_tasks SET ${sets.join(", ")}, updated_at=? WHERE id=?`, ...args, now(), id);
-  return null;
+  if (!changes.length) return { task: toTask(get(`${TASK_SELECT} WHERE t.id=?`, id)) };
+  if (base != null && Number(base) !== t.version) {
+    const fields = changes.map(([f]) => f);
+    if (get(`SELECT 1 FROM team_task_events WHERE task_id=? AND version>? AND field IN (${fields.map(() => "?").join(",")}) LIMIT 1`, id, Number(base), ...fields))
+      return { conflict: taskGet(projectId, id)! };
+  }
+  db.transaction(() => {
+    run(`UPDATE team_tasks SET ${sets.join(", ")}, version=version+1, updated_at=? WHERE id=?`, ...args, now(), id);
+    for (const [f, old, val] of changes) logTask(id, projectId, userId, t.version + 1, f, old, val);
+  })();
+  return { task: taskGet(projectId, id)! };
 }
-export const taskDelete = (projectId: number, id: number) => run("DELETE FROM team_tasks WHERE id=? AND project_id=?", id, projectId).changes > 0;
+/* The same, for callers that only need "why not" (null when it worked). No version check, no rate limit. */
+export function taskUpdate(projectId: number, id: number, patch: Patch): string | null {
+  const r = taskEdit(projectId, id, null, patch, undefined, { limit: false });
+  return "error" in r ? r.error : null;
+}
+/* Deleting puts a task in the trash for 30 days, where anyone on the team can bring it back. */
+export function taskDelete(projectId: number, id: number, userId: number | null = null): boolean {
+  const t = get("SELECT version FROM team_tasks WHERE id=? AND project_id=? AND deleted_at IS NULL", id, projectId);
+  if (!t) return false;
+  run("UPDATE team_tasks SET deleted_at=?, deleted_by=?, version=version+1, updated_at=? WHERE id=?", now(), userId, now(), id);
+  logTask(id, projectId, userId, t.version + 1, "deleted", null, null);
+  return true;
+}
+export function taskRestore(projectId: number, id: number, userId: number | null = null): boolean {
+  const t = get("SELECT version FROM team_tasks WHERE id=? AND project_id=? AND deleted_at IS NOT NULL", id, projectId);
+  if (!t) return false;
+  run("UPDATE team_tasks SET deleted_at=NULL, deleted_by=NULL, version=version+1, updated_at=? WHERE id=?", now(), id);
+  logTask(id, projectId, userId, t.version + 1, "restored", null, null);
+  return true;
+}
 
 /* ---------- team calls ---------- */
 /* Everyone's browser connects to everyone else's, so a call is kept to a team-sized group. */
@@ -215,7 +301,7 @@ export const activeCall = (projectId: number): Row | undefined => get("SELECT * 
 export const callPeople = (callId: number): CallPerson[] => all(
   `SELECT c.user_id, c.device, u.name, u.picture, m.role, (u.id=p.lead_id) lead FROM team_call_people c
    JOIN team_calls k ON k.id=c.call_id JOIN projects p ON p.id=k.project_id JOIN users u ON u.id=c.user_id
-   LEFT JOIN members m ON m.project_id=k.project_id AND m.user_id=c.user_id
+   JOIN members m ON m.project_id=k.project_id AND m.user_id=c.user_id AND m.status='active'
    WHERE c.call_id=? AND c.left_at IS NULL ORDER BY c.joined_at`, callId,
 ).map((r) => ({ user: r.user_id, device: r.device, name: r.name, picture: r.picture ?? null, role: r.role || "Member", lead: !!r.lead }));
 
@@ -278,8 +364,27 @@ export function leaveCall(callId: number, userId: number, device: string) {
   sweepCall(callId);
 }
 
+/* Still in the call, and still on the team: someone removed mid-call is out at once, even before their tab notices. */
 export const inCall = (callId: number, userId: number, device: string) =>
-  !!get("SELECT 1 FROM team_call_people p JOIN team_calls c ON c.id=p.call_id WHERE p.call_id=? AND p.user_id=? AND p.device=? AND p.left_at IS NULL AND c.ended_at IS NULL", callId, userId, device);
+  !!get(`SELECT 1 FROM team_call_people p JOIN team_calls c ON c.id=p.call_id
+    JOIN members m ON m.project_id=c.project_id AND m.user_id=p.user_id AND m.status='active'
+    WHERE p.call_id=? AND p.user_id=? AND p.device=? AND p.left_at IS NULL AND c.ended_at IS NULL`, callId, userId, device);
+
+/* Someone left or was removed from the team: out of the team's call now. Their tabs are told "removed", and everyone
+   else's browser is told they left, which closes the connection to them. */
+export function dropFromCall(projectId: number, userId: number) {
+  const c = activeCall(projectId);
+  if (!c) return;
+  const tabs = all("SELECT device FROM team_call_people WHERE call_id=? AND user_id=? AND left_at IS NULL", c.id, userId);
+  for (const p of tabs) {
+    run("UPDATE team_call_people SET left_at=? WHERE call_id=? AND user_id=? AND device=?", now(), c.id, userId, p.device);
+    const who = { user: userId, device: p.device as string };
+    sendSignal(c.id, who, who, "removed", null);
+    tellOthers(c.id, who, "left", null);
+  }
+  // Only when they were in it: the call may now be empty.
+  if (tabs.length) sweepCall(c.id);
+}
 
 /* The live stream marks the tab as still there. */
 export const touchCall = (callId: number, userId: number, device: string) =>
@@ -297,3 +402,29 @@ export function callStatus(projectId: number): { id: number; video: boolean; sin
 }
 
 export const pinPreview = (p: Pin) => `${p.from}: ${short(p.text || "Photo")}`;
+
+export type IncomingTeamCall = { id: number; project: number; projectName: string; video: boolean; since: number; from: { id: number; name: string; picture: string | null } | null };
+/* Team calls on this person's teams that are on now and that they are not in: what the incoming-call popup shows.
+   Only calls from the last ten minutes, only on teams whose chat alerts they have on (lib/hub.ts alertable), and
+   never one started by someone they blocked. */
+export function incomingCalls(me: Row): IncomingTeamCall[] {
+  const rows = all(
+    `SELECT c.id, c.project_id, c.video, c.created_at, c.started_by FROM team_calls c
+     JOIN members m ON m.project_id=c.project_id AND m.user_id=? AND m.status='active'
+     WHERE c.ended_at IS NULL AND c.created_at>?
+       AND EXISTS (SELECT 1 FROM team_call_people x WHERE x.call_id=c.id AND x.left_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM team_call_people x WHERE x.call_id=c.id AND x.user_id=? AND x.left_at IS NULL)
+       AND (c.started_by IS NULL OR c.started_by NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?))
+     ORDER BY c.id DESC LIMIT 5`, me.id, now() - 600, me.id, me.id);
+  const calls: IncomingTeamCall[] = [];
+  for (const c of rows) {
+    const t = teamAccess(me, c.project_id);
+    if (!t || !alertable(t.p.id, [me.id], [], c.started_by ?? undefined).length) continue;
+    const u = c.started_by ? get("SELECT id, name, picture, deleted FROM users WHERE id=?", c.started_by) : null;
+    calls.push({
+      id: c.id, project: t.p.id, projectName: t.p.name, video: !!c.video, since: c.created_at,
+      from: u && !u.deleted ? { id: u.id, name: u.name, picture: u.picture ?? null } : null,
+    });
+  }
+  return calls;
+}

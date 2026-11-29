@@ -1,5 +1,5 @@
 /* The call screen. Both root layouts load this, so calls ring on public pages as well. */
-.call-screen,.call-toast,.call-btn{--white:#fff;--black:#000;--danger:#e0221c;--danger-deep:#b3120d;--go:#fff;--accent:#ff665e;--display:var(--font-geist-sans),system-ui,sans-serif;--mono:var(--font-geist-mono),ui-monospace,monospace}
+.call-screen,.call-toast,.call-btn,.tc-alert{--white:#fff;--black:#000;--danger:#e0221c;--danger-deep:#b3120d;--go:#fff;--accent:#ff665e;--display:var(--font-geist-sans),system-ui,sans-serif;--mono:var(--font-geist-mono),ui-monospace,monospace}
 .call-screen,.call-screen *{box-sizing:border-box}
 .call-screen{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--white);
   background:var(--black);animation:pop .18s ease-out}
@@ -36,3 +36,23 @@
 .call-screen.mini .cc{width:42px;height:42px}
 @media (max-width:560px){.cc{width:54px;height:54px}.call-local{width:30vw}}
 @media (max-width:600px){.call-screen .hide-sm{display:none}}
+
+/* A teammate started a team call (app/calls/team-alert.tsx): a card at the top of every page, under any call screen. */
+.tc-alert{position:fixed;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:199;width:min(440px,calc(100vw - 32px));box-sizing:border-box;
+  display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;border-radius:20px;background:#1a0505;color:var(--white);
+  border:1px solid color-mix(in oklab,var(--accent) 35%,transparent);box-shadow:0 18px 48px rgb(0 0 0 / .55);font-family:var(--display);animation:tcdrop .28s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes tcdrop{from{opacity:0;transform:translate(-50%,-14px) scale(.97)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@media (prefers-reduced-motion:reduce){.tc-alert{animation:none}.tc-alert .call-pulse.on{animation:none}}
+.tc-alert-face{flex:none;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;overflow:hidden;background:var(--danger);font-weight:700;font-size:1.2rem}
+.tc-alert-face img{width:100%;height:100%;object-fit:cover}
+.tc-alert-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;line-height:1.25}
+.tc-alert-text b{font-size:1rem}
+.tc-alert-text>span{font-size:.86rem;opacity:.75}
+.tc-alert .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tc-alert-ask{align-self:flex-start;margin-top:4px;padding:0;border:0;background:none;color:var(--accent);font:500 .8rem var(--display);text-decoration:underline;cursor:pointer;text-align:left}
+.tc-alert-actions{flex:none;display:flex;align-items:center;gap:8px}
+.tc-alert-no,.tc-alert-yes{border:0;cursor:pointer;min-height:44px;border-radius:999px;font:600 .95rem var(--display)}
+.tc-alert-no{width:44px;display:grid;place-items:center;background:rgb(255 255 255 / .1);color:var(--white)}
+.tc-alert-yes{padding:0 20px;background:#1fa855;color:var(--white)}
+.tc-alert-no:hover{background:rgb(255 255 255 / .18)}.tc-alert-yes:hover{background:#178c46}
+.tc-alert button:focus-visible{outline:2px solid var(--white);outline-offset:2px}

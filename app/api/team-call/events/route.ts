@@ -33,10 +33,11 @@ export async function GET(req: Request) {
           send(`event: team\ndata: ${JSON.stringify({ type: r.type, from: { user: r.from_id, device: r.from_device }, payload: JSON.parse(r.payload ?? "null") })}\n\n`);
           run("DELETE FROM team_signals WHERE id=?", r.id);
         }
-        // Left in another tab, replaced by another device, or the call ended: tell this tab and stop.
+        // Removed from the team, left in another tab, replaced by another device, or the call ended: tell this tab and stop.
         if (beats % 5 === 0 && !inCall(call, me.id, device)) {
           const ended = !!get("SELECT 1 FROM team_calls WHERE id=? AND ended_at IS NOT NULL", call);
-          send(`event: team\ndata: ${JSON.stringify({ type: ended ? "ended" : "gone", from: null, payload: null })}\n\n`);
+          const onTeam = !!get("SELECT 1 FROM team_calls c JOIN members m ON m.project_id=c.project_id AND m.user_id=? AND m.status='active' WHERE c.id=?", me.id, call);
+          send(`event: team\ndata: ${JSON.stringify({ type: !onTeam ? "removed" : ended ? "ended" : "gone", from: null, payload: null })}\n\n`);
           stop();
         }
       };

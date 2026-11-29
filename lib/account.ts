@@ -2,14 +2,14 @@ import { all, get, now, run, type Row } from "./db";
 import { compute, EMPTY, RULES } from "./credit";
 import { canon, competency } from "./skills";
 import { activeColleges, collegeById, collegeForEmail, domainsOf, isMember } from "./college";
-import { conversations } from "./chat";
+import { conversations, previewOf } from "./chat";
 import { KINDS, STATUSES, kindLabel } from "./feedback";
 import { domainOf, isAcademic, isPublicMail } from "./domains";
 import { mailReady } from "./mail";
 import { readyProviders } from "./oauth";
 import { TRUST_DAYS, codeAddress, twoStepOn } from "./twostep";
 import { avatar, history, rank } from "./public";
-import { lineText } from "./identity";
+import { inboxRows } from "./notify";
 
 /* What the showcase's signed-in pages (sign-in, onboarding, profile, inbox, messages, settings, feedback) read, as JSON.
    Everything here is about the person who is signed in, or a person in their own community they may already see on
@@ -136,8 +136,8 @@ const sinceOf = (u: Row) => (now() - (u.inbox_read_at ?? 0) > 60 ? (u.inbox_read
 export function inbox(u: Row) {
   const since = sinceOf(u);
   const today = dayNo(now());
-  const items = all("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT 60", u.id).map((n) => ({
-    id: n.id as number, text: lineText(n), href: String(n.href ?? "/"), at: iso(n.created_at), unseen: !n.seen,
+  const items = inboxRows(u.id, 60).map((n) => ({
+    id: n.id as number, text: String(n.text ?? ""), href: String(n.href ?? "/"), at: iso(n.created_at), unseen: !n.seen,
     isNew: (n.created_at ?? 0) > since, group: groupOf(n.created_at ?? 0, today),
   }));
   return { items, newCount: items.filter((i) => i.isNew).length };
@@ -151,11 +151,7 @@ export function openInbox(u: Row) {
 
 /* ---------- messages ---------- */
 
-const PREVIEW: Record<string, (m: Row) => string> = {
-  invite: () => "Project invite", project: () => "Shared a project", image: (m) => `Photo${m.text ? `: ${m.text}` : ""}`,
-  video: (m) => `Video${m.text ? `: ${m.text}` : ""}`, voice: () => "Voice note", file: (m) => `File: ${m.file_name}`, call: (m) => String(m.text ?? "Call"),
-};
-export const previewOf = (m: Row) => (PREVIEW[m.kind]?.(m) ?? String(m.text ?? "")).slice(0, 140);
+export { previewOf } from "./chat";
 
 export function messageList(me: Row) {
   const people = all(

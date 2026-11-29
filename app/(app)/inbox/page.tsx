@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { all, run, now } from "@/lib/db";
+import { run, now } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { timeAgo } from "@/lib/notify";
-import { lineText } from "@/lib/identity";
+import { inboxRows, timeAgo } from "@/lib/notify";
 import { RefreshBadges } from "./refresh";
 
 export const metadata = { title: "Inbox" };
@@ -17,7 +16,7 @@ function groupOf(t: number, today: number): string {
 
 export default async function Inbox() {
   const me = await requireUser();
-  const items = all("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT 60", me.id);
+  const items = inboxRows(me.id, 60);
   // Opening the inbox marks everything as read. The rows above still show what was new.
   const hadNew = items.some((n) => !n.seen);
   if (hadNew) run("UPDATE notifications SET seen=1 WHERE user_id=?", me.id);
@@ -45,7 +44,7 @@ export default async function Inbox() {
           <h2 className="inbox-day">{label}{rows.some(isNew) ? <span className="pill info">{rows.filter(isNew).length} new</span> : null}</h2>
           {rows.map((n) => (
             <Link key={n.id} href={n.href === "/" || n.href === "/projects" ? "/work" : n.href} className={`card lift ${isNew(n) ? "unread" : ""}`}>
-              <span className="row between"><span>{lineText(n)}</span><span className="small muted mono">{timeAgo(n.created_at)}</span></span>
+              <span className="row between"><span>{n.text}</span><span className="small muted mono">{timeAgo(n.created_at)}</span></span>
             </Link>
           ))}
         </section>

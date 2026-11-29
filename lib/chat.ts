@@ -54,3 +54,29 @@ export function toMsg(m: Row, meId: number): Msg {
     file: m.file_key ? { key: m.file_key, name: m.file_name, type: m.file_type, size: m.file_size, w: m.file_w, h: m.file_h, secs: m.file_secs ?? null } : null,
   };
 }
+
+/* One page of a conversation between two people, oldest first, like the team chat (lib/teamchat.ts teamPage):
+   - after: the messages right after that id, `limit` at most, and `more` when another page follows. Polling pages
+     forward from the last message shown, so a tab that fell behind skips nothing.
+   - before: the `limit` messages just before that id, and `older` when there are more ("load earlier").
+   - neither: the newest `limit`, and `older`. */
+export function dmPage(meId: number, other: number, o: { after?: number; before?: number; limit?: number } = {}): { messages: Msg[]; more: boolean; older: boolean } {
+  const limit = Math.max(1, Math.min(500, Math.trunc(o.limit ?? 200)));
+  const pair = `SELECT m.*, p.name project_name FROM messages m LEFT JOIN projects p ON p.id=m.project_id
+    WHERE ((m.from_id=? AND m.to_id=?) OR (m.from_id=? AND m.to_id=?))`;
+  if (o.after && o.after > 0) {
+    const r = all(`${pair} AND m.id>? ORDER BY m.id LIMIT ?`, meId, other, other, meId, o.after, limit + 1);
+    return { messages: r.slice(0, limit).map((m) => toMsg(m, meId)), more: r.length > limit, older: true };
+  }
+  const r = o.before && o.before > 0
+    ? all(`${pair} AND m.id<? ORDER BY m.id DESC LIMIT ?`, meId, other, other, meId, o.before, limit + 1)
+    : all(`${pair} ORDER BY m.id DESC LIMIT ?`, meId, other, other, meId, limit + 1);
+  return { messages: r.slice(0, limit).reverse().map((m) => toMsg(m, meId)), more: false, older: r.length > limit };
+}
+
+/* One line about a direct message, for lists: "Photo: caption", "Voice note", "File: deck.pdf". */
+const PREVIEW: Record<string, (m: Row) => string> = {
+  invite: () => "Project invite", project: () => "Shared a project", image: (m) => `Photo${m.text ? `: ${m.text}` : ""}`,
+  video: (m) => `Video${m.text ? `: ${m.text}` : ""}`, voice: () => "Voice note", file: (m) => `File: ${m.file_name}`, call: (m) => String(m.text ?? "Call"),
+};
+export const previewOf = (m: Row) => (PREVIEW[m.kind]?.(m) ?? String(m.text ?? "")).slice(0, 140);

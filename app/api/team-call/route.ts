@@ -1,10 +1,12 @@
 import { baseUrl, currentUser } from "@/lib/auth";
-import { all, get } from "@/lib/db";
+import { get } from "@/lib/db";
 import { isMember } from "@/lib/college";
 import { allow, notify } from "@/lib/notify";
 import { iceServers } from "@/lib/calls";
 import { push } from "@/lib/push";
-import { onTeam } from "@/lib/teamchat";
+import { teamAccess, teamRecipients } from "@/lib/teamchat";
+import { publishTeam } from "@/lib/realtime";
+import { alertable } from "@/lib/hub";
 import { NAME } from "@/lib/identity";
 import { inCall, joinCall, leaveCall, sendSignal } from "@/lib/teamspace";
 
@@ -27,17 +29,18 @@ export async function POST(req: Request) {
   if (!DEVICE.test(device)) return no("Bad device.");
 
   if (b.action === "join") {
-    const p = get("SELECT id, name FROM projects WHERE id=? AND college_id=?", Math.trunc(Number(b.project)) || 0, me.college_id);
-    if (!p || !onTeam(p.id, me.id)) return no("Only the team can join this call.", 403);
+    const p = teamAccess(me, b.project)?.p;
+    if (!p) return no("Only the team can join this call.", 403);
     if (!allow(`team-call:${me.id}`, 20, 600)) return no("You have joined a lot of calls. Wait a few minutes.", 429);
     const r = joinCall(p.id, me, device, !!b.video);
     if ("error" in r) return no(r.error, 409);
+    publishTeam(p.id);
     if (r.started) {
       // The rest of the team hears about it: inbox, and a notification on devices with alerts on.
       const kind = r.video ? "video" : "voice";
-      for (const m of all("SELECT user_id FROM members WHERE project_id=? AND status='active' AND user_id<>?", p.id, me.id)) {
-        notify(m.user_id, `${NAME} started a team ${kind} call in ${p.name}`, `/projects/${p.id}/chat`, me.id);
-        void push(m.user_id, { type: "team", project: p.id, title: `${p.name} team call`, text: `${me.name} started a ${kind} call. Tap to join.`, url: `/projects/${p.id}/chat` }, { ttl: 120, urgent: true });
+      for (const to of alertable(p.id, teamRecipients(p.id, me.id))) {
+        notify(to, `${NAME} started a team ${kind} call in ${p.name}`, `/projects/${p.id}/chat`, me.id);
+        void push(to, { type: "team", project: p.id, title: `${p.name} team call`, text: `${me.name} started a ${kind} call. Tap to join.`, url: `/projects/${p.id}/chat` }, { ttl: 120, urgent: true });
       }
     }
     return Response.json({ call: r.call, video: r.video, peers: r.peers, ice: await iceServers() });
@@ -46,6 +49,8 @@ export async function POST(req: Request) {
   const call = Math.trunc(Number(b.call)) || 0;
   if (b.action === "leave") {
     leaveCall(call, me.id, device);
+    const k = get("SELECT project_id FROM team_calls WHERE id=?", call);
+    if (k) publishTeam(k.project_id);
     return Response.json({ ok: true });
   }
   if (b.action === "signal") {

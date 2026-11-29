@@ -1,6 +1,7 @@
-import { all, get, run, now } from "./db";
+import { all, get, run, now, type Row } from "./db";
 import { emailNote } from "./mail";
 import { lineText } from "./identity";
+import { publish } from "./realtime";
 
 /* An entry in someone's inbox. One that names a person has NAME (lib/identity.ts) for the name and their id as `actor`.
    One that quotes what a person typed has their id as `author`, so it goes with their account. */
@@ -9,12 +10,24 @@ export function notify(userId: number, text: string, href: string, actor = 0, { 
   run("INSERT INTO notifications (user_id, text, href, created_at, actor_id, author_id) VALUES (?,?,?,?,?,?)", userId, text, href, now(), actor, author);
   // An email cannot be changed later, so it gets the name they go by as it is sent.
   emailNote(userId, lineText({ text, actor_id: actor }), href);
+  publish([userId]);
+}
+
+/* Someone's inbox entries, newest first, each with the name its person goes by now. */
+export function inboxRows(userId: number, limit = 60): Row[] {
+  return all("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?", userId, limit)
+    .map((n) => ({ ...n, text: lineText(n) }));
 }
 
 /* A line on a project's timeline. kind "event" is written by the app, "post" by a teammate. `actor` as in notify. */
 export function logUpdate(projectId: number, userId: number | null, text: string, kind: "event" | "post" = "event", actor = 0) {
   run("INSERT INTO updates (project_id, user_id, kind, text, created_at, actor_id) VALUES (?,?,?,?,?,?)", projectId, userId, kind, text, now(), actor);
   if (kind === "post" || FOLLOWED.test(text)) tellFollowers(projectId, userId, text, kind === "post" ? userId ?? 0 : 0);
+}
+
+/* Timeline rows as shown: event lines about a person get the name that person goes by now. */
+export function updateLines(rows: Row[]): Row[] {
+  return rows.map((x) => (x.kind === "post" ? x : { ...x, text: lineText(x) }));
 }
 
 /* The moments worth telling followers about; renames, joins and reviewer notes stay on the timeline only. */

@@ -4,6 +4,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { isPublicPage } from "@/lib/routes";
+import { useUnread } from "@/app/live";
 import { Go } from "./go";
 
 export type TopUser = {
@@ -17,8 +18,11 @@ const LINKS: [href: string, label: string][] = [
 ];
 const badge = (n: number) => (n > 9 ? "9+" : n);
 
-export function TopNav({ over, me, counts, signOut }: { over: boolean; me: TopUser | null; counts: { work: number; colleges: number }; signOut: () => Promise<void> }) {
+export function TopNav({ over, me: first, counts, signOut }: { over: boolean; me: TopUser | null; counts: { work: number; colleges: number }; signOut: () => Promise<void> }) {
   const path = usePathname();
+  // The counts stay live: the tab's stream (app/live.tsx) sends new ones whenever a message or inbox entry arrives or is read.
+  const live = useUnread({ messages: first?.messages ?? 0, inbox: first?.inbox ?? 0 });
+  const me = first && { ...first, messages: first.member ? live.messages : 0, inbox: live.inbox };
   const [menu, setMenu] = useState(false);
   const [panel, setPanel] = useState(false);
   const box = useRef<HTMLDivElement>(null), btn = useRef<HTMLButtonElement>(null);
@@ -86,21 +90,24 @@ export function TopNav({ over, me, counts, signOut }: { over: boolean; me: TopUs
         {!me ? <Go signedIn={!!me} href="/signin" className="sh-top-link sh-top-cta">join</Go>
           : !me.onboarded ? <Go signedIn={!!me} href="/onboarding" className="sh-top-link sh-top-cta">set up</Go>
           : <>
-            {me.member && (
-              <Go signedIn={!!me} href="/messages" className="sh-top-icon sh-top-only-wide" aria-label={me.messages ? `Messages, ${me.messages} unread` : "Messages"}>
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                {me.messages > 0 && <b className="sh-top-count">{badge(me.messages)}</b>}
-              </Go>
-            )}
             <Go signedIn={!!me} href="/inbox" className="sh-top-icon sh-top-only-wide" aria-label={me.inbox ? `Inbox, ${me.inbox} unread` : "Inbox"}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
               {me.inbox > 0 && <b className="sh-top-count">{badge(me.inbox)}</b>}
             </Go>
+            {/* Messages sits right beside the profile button, at every width: direct and project messages together. */}
+            {me.member && (
+              <Go signedIn={!!me} href="/messages" className="sh-top-icon sh-top-msgs" aria-current={path.startsWith("/messages") ? "page" : undefined}
+                aria-label={me.messages ? `Messages, ${me.messages} unread` : "Messages"}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                {me.messages > 0 && <b className="sh-top-count">{badge(me.messages)}</b>}
+              </Go>
+            )}
           </>}
         <div className="sh-top-account" ref={box}>
           <button ref={btn} type="button" className={`sh-top-face${me ? " has-user" : ""}`} aria-expanded={panel} aria-controls={id} onClick={() => setPanel((v) => !v)}
-            aria-label={me ? `Account: ${me.name}${me.inbox + me.messages ? `, ${me.inbox + me.messages} unread` : ""}` : "Account and sign in"}>{face}</button>
-          {me && me.inbox + me.messages > 0 && <i className="sh-top-pip" aria-hidden="true" />}
+            aria-label={me ? `Account: ${me.name}${me.inbox ? `, ${me.inbox} unread in your inbox` : ""}` : "Account and sign in"}>{face}</button>
+          {/* On narrow screens the bell is in this menu, so a dot here says the inbox has something new. */}
+          {me && me.inbox > 0 && <i className="sh-top-pip" aria-hidden="true" />}
           <div id={id} className="sh-top-panel" hidden={!panel}>
             {me ? <>
               <p className="sh-top-who"><b>{me.name}</b><span>{me.college?.name ?? (me.onboarded ? "Not verified yet" : "Finish setting up")}{me.credit !== null && ` · ${me.credit} credit`}</span></p>
