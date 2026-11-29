@@ -11,8 +11,9 @@ import { liveUrl, readSite, readVideo, type SiteFacts } from "./live";
    claim the team made (the pitch, the milestones, each member's "what I did") with the evidence.
    It never gives a verdict and never changes credit: people still review. People are sent to Gemini only as
    "Member 1", "Committer 1"…, never by name or email.
-   While anyone who is or was on the project is anonymous, the report names no person, repo, site or video and splits no
-   commits by person, and Gemini is sent nothing: beside a public repo, any of those can show which account is theirs.
+   While anyone who is or was on the project is anonymous or has deleted their account, the report names no person, repo,
+   site or video and splits no commits by person, and Gemini is sent nothing: beside a public repo, any of those can show
+   which account is theirs, or bring back who was deleted (Connect no longer knows which committer that is).
    Whether a hidden name, email or GitHub matched is for reviewers and admins only: a teammate who saw that could find
    out who is anonymous by committing under guessed names and running the check. */
 
@@ -42,7 +43,7 @@ export type Report = {
   checks: Check[];
   ai?: AiPart;
   aiError?: string;
-  /* Written while someone on the project was anonymous: it names nobody, so it can be shown whoever is anonymous now. */
+  /* Written while someone on the project was anonymous or deleted: it names nobody, so it can be shown whoever is now. */
   anonymous?: boolean;
 };
 
@@ -56,13 +57,13 @@ const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./,
 const committer = (i: number) => `Committer ${i + 1}`;
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-const NO_AI = "Someone on this project was anonymous, and a README or commit message sent to Gemini could name them.";
+const NO_AI = "Someone on this project was anonymous or has deleted their account, and a README or commit message sent to Gemini could name them.";
 const UNOPENED = "a link Connect will not open";
 
-/* Whether anyone who is or was on the project is anonymous, or used anonymous mode and then deleted their account. */
-const someoneAnonymous = (projectId: number) => !!get(
+/* Whether anyone who is or was on the project is anonymous or has deleted their account. Leaving keeps the members row. */
+const mustNameNobody = (projectId: number) => !!get(
   `SELECT 1 FROM members m JOIN users u ON u.id=m.user_id
-   WHERE m.project_id=? AND (u.anon=1 OR (u.deleted=1 AND u.anon_since IS NOT NULL))`, projectId);
+   WHERE m.project_id=? AND (u.anon=1 OR u.deleted=1)`, projectId);
 
 /* Links Connect cannot usefully read: they need a sign-in or build themselves in the browser. */
 const UNREADABLE: [RegExp, string][] = [
@@ -210,7 +211,7 @@ export function autoChecks(p: { name: string; created_at: number }, repos: RepoS
     const others = outsiders.map((o, i) => `${committer(i)} (${pct(o.share)})`);
     if (anonymous) {
       const most: Check = team >= 0.6 ? { status: "ok", text: "The team made at least 60% of the commits." }
-        : { status: "warn", text: "Less than 60% of the commits match this team. If some of the rest are a teammate's, they should add their GitHub to their profile." };
+        : { status: "warn", text: "Less than 60% of the commits match this team. If some of the rest are a teammate's, they should add their GitHub to their profile. Commits by someone who deleted their account cannot be matched." };
       out.push(namedCommits !== undefined && namedCommits / total < 0.6
         ? { ...most, forTeam: { status: "unknown", text: "While a teammate is anonymous, only reviewers and admins see whether the team made most of the commits. Otherwise it could be used to guess who that is." } }
         : most);
@@ -347,8 +348,8 @@ export async function checkProof(projectId: number, byId: number, deps: Deps = L
       emails: [u.email, u.college_email].filter(Boolean).map((e: string) => e.toLowerCase()),
     }));
     const { members, outsiders, total, repoTeam } = matchTeam(team, rawRepos);
-    // With someone anonymous everyone's commits still count for the team, but what is kept, shown or sent names nobody.
-    const anonymous = someoneAnonymous(p.id);
+    // With someone anonymous or deleted everyone's commits still count for the team, but what is kept, shown or sent names nobody.
+    const anonymous = mustNameNobody(p.id);
     const unread = anonymous ? [...new Set(src.unread.map((u) => (u.startsWith(UNOPENED) ? UNOPENED : u)))] : src.unread;
     const repos: RepoSummary[] = rawRepos.map((r, i) => {
       const shownAs = anonymous ? { url: "", full: `Repo ${i + 1}` } : { url: r.url, full: r.full };
@@ -368,8 +369,8 @@ export async function checkProof(projectId: number, byId: number, deps: Deps = L
       const milestones = all("SELECT title, done FROM milestones WHERE project_id=? ORDER BY id", p.id);
       const facts = factsFor(p, skills, milestones, members, outsiders, total, repos, rawRepos, sites, videos, unread, checks);
       answer = await deps.ask(SYSTEM, JSON.stringify(facts), { schema: SCHEMA, thinking: ThinkingLevel.MEDIUM, timeoutMs: 75_000 });
-      // The AI can take over a minute, long enough for someone to go anonymous.
-      if (someoneAnonymous(p.id)) return { error: "Someone on this project went anonymous while the check ran, so it was not saved. Run it again." };
+      // The AI can take over a minute, long enough for someone to go anonymous or delete their account.
+      if (mustNameNobody(p.id)) return { error: "Someone on this project went anonymous or deleted their account while the check ran, so it was not saved. Run it again." };
     }
     const ai = answer.text ? parseAi(answer.text) : null;
     const report: Report = {
@@ -391,13 +392,13 @@ export async function checkProof(projectId: number, byId: number, deps: Deps = L
 }
 
 /* The newest report. Its `report` is null while it may not be shown: it was written when everyone was named, so it can
-   name people, and someone on the project is anonymous now. */
+   name people, and someone on the project is anonymous or deleted now. */
 export function latestCheck(projectId: number): { report: Report | null; at: number; byId: number } | null {
   const r = get("SELECT * FROM proof_checks WHERE project_id=? ORDER BY id DESC LIMIT 1", projectId);
   if (!r) return null;
   try {
     const report = JSON.parse(r.report) as Report;
-    return { report: report.anonymous || !someoneAnonymous(projectId) ? report : null, at: r.created_at, byId: r.by_id };
+    return { report: report.anonymous || !mustNameNobody(projectId) ? report : null, at: r.created_at, byId: r.by_id };
   } catch { return null; }
 }
 export const isRunning = (projectId: number) => running.has(projectId);

@@ -420,3 +420,66 @@ test("with everyone named, committers reach Gemini only by number, and the card 
   assert.match(html, /ovx-zephyr \(60%\) and zz-stranger \(10%\)/);
   assert.ok(!html.includes("Committer 1"));
 });
+
+/* Orla deletes the account the way Orla would, with the real action. */
+async function deleteOrla() {
+  await signIn(2);
+  const { bridge } = await import("../lib/bridge");
+  const { deleteAccount } = await import("../app/actions");
+  assert.ok((await bridge(deleteAccount, { confirm: "delete" })).ok);
+}
+
+test("someone who deleted their account is not brought back from GitHub: not stored, not shown, not sent", async () => {
+  for (const [how, o] of [...WAYS, ["nothing to match", UNMATCHED] as const])
+    for (const state of ["on the team", "left the team", "was anonymous for a while"]) {
+      const w = await kite(o);
+      if (state === "left the team") w.leave();
+      if (state === "was anonymous for a while") { w.anonymous(); w.anonymous(2, false); }
+      await deleteOrla();
+      assert.ok((await w.check()).id, `${how}, ${state}`);
+      assert.deepEqual({ stored: giveaways(w.rows().join()), shown: giveaways(await card(w.pid) + await card(w.pid, true)), sent: giveaways(w.sent.join()) }, { stored: [], shown: [], sent: [] }, `${how}, ${state}`);
+      assert.deepEqual(w.sent, [], "a README can still name them, so Gemini gets nothing");
+    }
+});
+
+test("with a deleted account on the team, the card gives the true reason and calls nobody's work fake", async () => {
+  const w = await kite();
+  await deleteOrla();
+  await w.check();
+  for (const html of [await card(w.pid), await card(w.pid, true)]) {
+    assert.match(html, /has deleted their account/);
+    assert.match(html, /commits by someone who deleted their account cannot be matched/i);
+  }
+  assert.ok(!JSON.parse(w.rows()[0]).checks.some((c: { status: string }) => c.status === "bad"));
+});
+
+test("deleting the account while the check runs: nothing is saved", async () => {
+  const w = await kite();
+  const { run } = await import("../lib/db");
+  // What deleteAccount does, as far as the check can see, landing in the middle of the Gemini call.
+  const r = await w.check(() => void run("UPDATE users SET name='Deleted user', email=NULL, github='', deleted=1 WHERE id=2"));
+  assert.match(r.error ?? "", /deleted their account/);
+  assert.deepEqual(w.rows(), []);
+});
+
+test("a report that already brought a deleted person back is hidden, and the next check deletes it", async () => {
+  const { run } = await import("../lib/db");
+  const w = await kite();
+  await w.check();
+  // As left by an older version: the account is deleted, and a report written afterwards names them.
+  run("UPDATE users SET name='Deleted user', email=NULL, github='', deleted=1 WHERE id=2");
+  const html = await card(w.pid, true);
+  assert.deepEqual(giveaways(html), []);
+  assert.match(html, /last check is not shown/);
+  await w.check();
+  assert.equal(w.rows().length, 1);
+  assert.deepEqual(giveaways(w.rows().join()), []);
+});
+
+test("a deleted account that was never on the project leaves its check as it was", async () => {
+  const w = await kite({ joined: false });
+  await deleteOrla();
+  await w.check();
+  assert.equal(w.sent.length, 1, "Gemini still compares");
+  assert.ok(!JSON.parse(w.rows()[0]).anonymous);
+});

@@ -51,7 +51,7 @@ export function ProofCheck({ projectId, canRun, judge }: { projectId: number; ca
         {canRun && <RunCheck id={projectId} action={runProofCheck} again={!!last} />}
       </div>
       {busy && <div className="note" role="status">A check is running now. Refresh in a minute to see it.</div>}
-      {last && !r && !busy && <div className="note">The last check is not shown: someone on this project is anonymous, and it could name them. Run it again for one that names nobody.</div>}
+      {last && !r && !busy && <div className="note">The last check is not shown: someone on this project is anonymous or has deleted their account, and it could name them. Run it again for one that names nobody.</div>}
       {!last && !busy && <p className="small muted">{canRun ? "No check yet. It takes about half a minute." : "No check has run yet."}</p>}
 
       {r && (
@@ -76,7 +76,7 @@ export function ProofCheck({ projectId, canRun, judge }: { projectId: number; ca
             <div className="stack tight">
               <span className="label">Who wrote the code</span>
               {r.anonymous ? (
-                <p className="small muted">Commits are not split by person and repos are not named, because someone on this project was anonymous when this ran. The repos are linked under Proof.</p>
+                <p className="small muted">Commits are not split by person and repos are not named, because someone on this project was anonymous or has deleted their account. The repos are linked under Proof.</p>
               ) : (
                 <ul className="pc-commits">
                   {r.members.map((m) => (
