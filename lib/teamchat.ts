@@ -1,5 +1,6 @@
 import { all, get, run, now, db, type Row } from "./db";
-import { lineText, projectScrub, shownName } from "./actors";
+import { shownName } from "./actors";
+import { lineText } from "./identity";
 import { isMember } from "./college";
 import { publishTeam } from "./realtime";
 import { remove as removeFile } from "./files";
@@ -127,10 +128,9 @@ export function cardsFor(projectId: number, refs: Ref[]): Map<string, TeamCard> 
 }
 
 /* ---------- reading ---------- */
-const SELECT = `SELECT t.*, u.name, u.picture, u.deleted, m.role, m.status mstatus, p.lead_id, a.name actor_name, a.deleted actor_deleted
+const SELECT = `SELECT t.*, u.name, u.picture, u.deleted, m.role, m.status mstatus, p.lead_id
   FROM team_messages t JOIN projects p ON p.id=t.project_id
-  LEFT JOIN users u ON u.id=t.user_id LEFT JOIN members m ON m.project_id=t.project_id AND m.user_id=t.user_id
-  LEFT JOIN users a ON a.id=t.actor_id`;
+  LEFT JOIN users u ON u.id=t.user_id LEFT JOIN members m ON m.project_id=t.project_id AND m.user_id=t.user_id`;
 
 /* What a quoted message says in one line. */
 function quoteText(r: Row, names: Map<number, string>): string {
@@ -142,9 +142,6 @@ function quoteText(r: Row, names: Map<number, string>): string {
 
 function shape(rows: Row[], projectId: number, meId: number): TeamMsg[] {
   if (!rows.length) return [];
-  // Old system lines that could not be matched to a person still hide an anonymous teammate's real name.
-  let scrub: ((s: string) => string) | undefined;
-  const scrubber = () => (scrub ??= projectScrub(projectId));
   const ids = rows.map((r) => r.id as number);
 
   const reactions = new Map<number, Reaction[]>();
@@ -177,7 +174,7 @@ function shape(rows: Row[], projectId: number, meId: number): TeamMsg[] {
     const q = r.reply_to && !gone ? quoted.get(r.reply_to) : undefined;
     return {
       id: r.id, mine: r.user_id === meId, kind: r.kind, created_at: r.created_at,
-      text: r.kind === "system" ? lineText(r, r.actor_id ? shownName(r.actor_name, r.actor_deleted) : null, r.body == null ? scrubber() : undefined) : gone ? "" : r.text,
+      text: r.kind === "system" ? lineText(r) : gone ? "" : r.text,
       from: r.user_id ? {
         id: r.user_id, name: r.deleted ? "Deleted user" : r.name ?? "Someone", picture: r.deleted ? null : r.picture ?? null,
         role: r.role || "Member", lead: r.user_id === r.lead_id, gone: r.mstatus !== "active",
@@ -359,12 +356,9 @@ export function reportSnapshot(projectId: number, id: number): { snapshot: strin
   };
 }
 
-/* A line from Connect itself. With `actor`, `text` is the rest of the line after that person's name ("joined the
-   team as Backend"): the name is added when the line is shown, so it is always the one they have now. */
-export function systemLine(projectId: number, text: string, actor?: number | null) {
-  const t = text.slice(0, 200);
-  if (actor) run("INSERT INTO team_messages (project_id, user_id, text, kind, actor_id, body, created_at) VALUES (?,NULL,?,'system',?,?,?)", projectId, t, actor, t, now());
-  else run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,?,'system',?)", projectId, t, now());
+/* A line from Connect itself: "Riya joined as Backend". The name is stored as NAME (lib/identity.ts), with that person's id as `actor`. */
+export function systemLine(projectId: number, text: string, actor = 0) {
+  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at, actor_id) VALUES (?,NULL,?,'system',?,?)", projectId, text.slice(0, 200), now(), actor);
   publishTeam(projectId, actor ? [actor] : []);
 }
 

@@ -120,7 +120,7 @@ export function competency(S: Map<number, Standing>): Map<number, Map<string, Sk
   const trust = (ids: number[], admins: Set<number>) =>
     ids.length ? ids.reduce((a, id) => a + (admins.has(id) ? 1 : credWeight(S.get(id)?.cred.score)), 0) / ids.length : 0;
 
-  const admins = new Set<number>(all("SELECT id FROM users WHERE admin=1").map((u) => u.id));
+  const admins = new Set<number>(all("SELECT id FROM users WHERE admin=1 OR was_admin=1").map((u) => u.id));
   const members = all("SELECT * FROM members WHERE status='active'"), allocs = all("SELECT * FROM allocations");
   const ticks = all("SELECT * FROM member_skills");
   const reviewers = new Map<number, Set<number>>();

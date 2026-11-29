@@ -77,9 +77,8 @@ test("a pre-change database upgrades in place with every message, task, note and
     assert.deepEqual(rowsOf(db, t, oldCols[t]), snapshot[t], `${t} unchanged`);
     for (const c of oldCols[t]) assert.ok(colsOf(db, t).includes(c), `${t}.${c} kept`);
   }
-  for (const [t, c] of [["team_messages", "actor_id"], ["team_messages", "body"], ["notifications", "actor_id"], ["team_tasks", "version"], ["team_tasks", "deleted_at"], ["team_notes", "editors"]])
+  for (const [t, c] of [["team_messages", "actor_id"], ["notifications", "actor_id"], ["team_tasks", "version"], ["team_tasks", "deleted_at"], ["team_notes", "editors"]])
     assert.ok(colsOf(db, t).includes(c), `${t}.${c} added`);
-  assert.ok(all("SELECT 1 FROM migrations WHERE name='actors-v1'").length, "the one-time upgrade ran");
   // The source file was never touched.
   const again = new Database(before, { readonly: true });
   assert.ok(!colsOf(again, "team_messages").includes("actor_id"), "only the copy was upgraded");
@@ -101,13 +100,14 @@ test("a pre-change database upgrades in place with every message, task, note and
     "Kabir Shaikh (fake) joined the team as Sensor array", "Kickoff: motor driver first.", "Pin map attached", "Riya Patil (fake) pinned a message",
     "Arjun Mane (fake) started a team video call", "Team video call ended · 4:02", "Kabir Shaikh (fake) left the team",
   ], "and read the same as before");
-  assert.deepEqual(all("SELECT id, actor_id FROM team_messages WHERE kind='system' ORDER BY id").map((r) => r.actor_id), [3, 1, 2, null, 3], "old lines now carry their person's id");
+  // Old lines are matched to their person by scripts/backfill-names.js, run by hand after a backup, never on start.
+  assert.deepEqual(all("SELECT actor_id FROM team_messages WHERE kind='system' ORDER BY id").map((r) => r.actor_id), [null, null, null, null, null], "starting the app rewrites no old line");
   assert.deepEqual(pins(8).map((p) => [p.id, p.from, p.by]), [[3, "Arjun Mane (fake)", "Arjun Mane (fake)"], [2, "Riya Patil (fake)", "Riya Patil (fake)"]]);
   assert.deepEqual(taskList(8).map((t) => [t.id, t.status, t.due, t.version]), [[3, "todo", "2025-11-28", 1], [2, "todo", null, 1], [5, "todo", null, 1], [1, "doing", "2025-11-25", 1], [4, "done", null, 1]], "same tasks, same order, same dates");
   assert.deepEqual(noteList(8).map((n) => n.title), ["Wiring"]);
   assert.deepEqual(noteGet(8, 1)!.blocks.map((b) => b.text), ["Pins", "Check sensor 4"]);
   assert.deepEqual(trashList(8).map((n) => n.title), ["Old plan"]);
-  assert.deepEqual(inboxRows(1).map((n) => n.text), ["Arjun Mane (fake) called you (missed voice call)", "Kabir Shaikh (fake) asked to join Robocon line follower as Sensor array"]);
+  assert.deepEqual(inboxRows(1).map((n) => n.text), ["Missed voice call from Arjun Mane (fake)", "Kabir Shaikh (fake) asked to join Robocon line follower as Sensor array"]);
   assert.deepEqual(inboxRows(4).map((n) => n.text), ["You are on the Robocon line follower team as CAD"]);
   assert.deepEqual(updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id ORDER BY up.id")).map((x) => x.text),
     ["Riya Patil (fake) posted the project", "Kabir Shaikh (fake) joined as Sensor array", "Motor spins both ways now", "Milestone done: Motor driver works"]);

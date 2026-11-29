@@ -17,17 +17,16 @@ async function setup() {
 
 test("names: lines about a person show the name they have now, never an old one", async () => {
   const pid = await setup();
-  const { get, run } = await import("../lib/db");
+  const { db, get, all } = await import("../lib/db");
   const { systemLine, teamMessages } = await import("../lib/teamchat");
   const { notify, inboxRows, logUpdate, updateLines } = await import("../lib/notify");
-  const { setAnonymous } = await import("../lib/identity");
-  const { forgetNameInLines } = await import("../lib/actors");
-  const { all } = await import("../lib/db");
-  const timeline = () => updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=?", pid))[0].text;
+  const { setAnonymous, NAME } = await import("../lib/identity");
+  const { eraseAccount } = await import("../lib/erase");
+  const timeline = () => updateLines(all("SELECT * FROM updates WHERE project_id=? AND text<>''", pid))[0].text;
 
-  systemLine(pid, "joined the team as Design", 3);
-  notify(1, "sent you a message", "/messages/3", 3);
-  logUpdate(pid, 3, "joined as Design", "event", true);
+  systemLine(pid, `${NAME} joined the team as Design`, 3);
+  notify(1, `${NAME} sent you a message`, "/messages/3", 3);
+  logUpdate(pid, 3, `${NAME} joined as Design`, "event", 3);
   assert.equal(teamMessages(pid, 1).at(-1)?.text, "Kabir Shaikh joined the team as Design");
   assert.equal(inboxRows(1)[0].text, "Kabir Shaikh sent you a message");
   assert.equal(timeline(), "Kabir Shaikh joined as Design");
@@ -41,65 +40,29 @@ test("names: lines about a person show the name they have now, never an old one"
   assert.equal(inboxRows(1)[0].text, `${alias} sent you a message`);
   assert.equal(timeline(), `${alias} joined as Design`);
 
-  // Account deletion, as deleteAccount does it: lines first, then the name.
-  const me = get("SELECT * FROM users WHERE id=3");
-  forgetNameInLines(me, run);
-  run("UPDATE users SET name='Deleted user', real_name=NULL, alias=NULL, anon=0, deleted=1 WHERE id=3");
+  // Account deletion, as deleteAccount does it.
+  db.transaction(() => eraseAccount(db, 3)).immediate();
   assert.equal(teamMessages(pid, 1).at(-1)?.text, "Deleted user joined the team as Design");
   assert.equal(inboxRows(1)[0].text, "Deleted user sent you a message");
   assert.equal(timeline(), "Deleted user joined as Design");
 });
 
-test("names: rows stored the old way are matched to their person once, and old text is never rewritten", async () => {
+test("deleting an account removes its reactions, mentions, chat settings and reported copies", async () => {
   const pid = await setup();
-  const { db, get, all, run } = await import("../lib/db");
-  const { backfillActors, BACKFILL } = await import("../lib/backfill");
-  const { teamMessages } = await import("../lib/teamchat");
-  const { inboxRows, updateLines } = await import("../lib/notify");
-  const { setAnonymous } = await import("../lib/identity");
-  // As the code wrote them before.
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'Kabir Shaikh joined the team as Design','system',1)", pid);
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'Arjun Mane pinned a message','system',2)", pid);
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'Team video call ended · 3:10','system',3)", pid);
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'Meera Gone left the team','system',4)", pid); // an account deleted long ago
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'A teammate was removed by the team','system',5)", pid);
-  run("INSERT INTO notifications (user_id, text, href, created_at) VALUES (1,'Kabir Shaikh sent you a photo','/messages/3',1)");
-  run("INSERT INTO notifications (user_id, text, href, created_at) VALUES (1,'Missed video call from Kabir Shaikh','/messages/3',2)");
-  run("INSERT INTO notifications (user_id, text, href, created_at) VALUES (1,'Arjun Mane vouched for you','/u/1',3)");
-  run("INSERT INTO notifications (user_id, text, href, created_at) VALUES (1,'Attend shipped with a pot of 100. Split the credit between your teammates.','/projects/1',4)");
-  run("INSERT INTO updates (project_id, user_id, kind, text, created_at) VALUES (?,3,'event','Kabir Shaikh joined as Design',1)", pid);
-  run("INSERT INTO updates (project_id, user_id, kind, text, created_at) VALUES (?,1,'event','Shipped with a pot of 100',2)", pid);
-  const before = all("SELECT id, text FROM team_messages ORDER BY id").concat(all("SELECT id, text FROM notifications ORDER BY id"), all("SELECT id, text FROM updates ORDER BY id"));
-
-  run("DELETE FROM migrations WHERE name=?", BACKFILL);
-  backfillActors(db);
-  const after = all("SELECT id, text FROM team_messages ORDER BY id").concat(all("SELECT id, text FROM notifications ORDER BY id"), all("SELECT id, text FROM updates ORDER BY id"));
-  assert.deepEqual(after, before, "the stored text is left exactly as it was");
-  const line = (t: string) => get("SELECT actor_id, body FROM team_messages WHERE text=?", t);
-  assert.deepEqual(line("Kabir Shaikh joined the team as Design"), { actor_id: 3, body: "joined the team as Design" });
-  assert.deepEqual(line("Arjun Mane pinned a message"), { actor_id: 2, body: "pinned a message" });
-  assert.deepEqual(line("Team video call ended · 3:10"), { actor_id: null, body: null }, "lines about nobody stay as they are");
-  assert.deepEqual(line("Meera Gone left the team"), { actor_id: null, body: "left the team" }, "a name that matches nobody now becomes Someone");
-  assert.deepEqual(get("SELECT actor_id, body FROM notifications WHERE text LIKE 'Missed%'"), { actor_id: 3, body: "called you (missed video call)" });
-  assert.deepEqual(get("SELECT actor_id, body FROM notifications WHERE text LIKE '%vouched%'"), { actor_id: 2, body: "vouched for you" });
-  assert.equal(get("SELECT body FROM notifications WHERE text LIKE 'Attend shipped%'").body, null);
-  assert.equal(get("SELECT body FROM updates WHERE text='Kabir Shaikh joined as Design'").body, "joined as Design");
-  assert.equal(get("SELECT body FROM updates WHERE text LIKE 'Shipped%'").body, null);
-
-  setAnonymous(get("SELECT * FROM users WHERE id=3"), true);
-  const alias = get("SELECT name FROM users WHERE id=3").name as string;
-  const texts = teamMessages(pid, 1).map((m) => m.text);
-  assert.ok(texts.includes(`${alias} joined the team as Design`));
-  assert.ok(texts.includes("Someone left the team"));
-  assert.ok(!texts.some((t) => t.includes("Kabir")), "no old name in the chat");
-  assert.ok(!inboxRows(1).some((n) => String(n.text).includes("Kabir")), "no old name in the inbox");
-  assert.ok(inboxRows(1).some((n) => n.text === `${alias} called you (missed video call)`));
-  assert.ok(!updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id")).some((x) => String(x.text).includes("Kabir")));
-
-  // A line in a shape the upgrade does not know still hides the real name of someone anonymous.
-  run("INSERT INTO team_messages (project_id, user_id, text, kind, created_at) VALUES (?,NULL,'Kabir Shaikh did something new','system',9)", pid);
-  assert.equal(teamMessages(pid, 1).at(-1)?.text, `${alias} did something new`);
-  assert.ok(get("SELECT 1 FROM migrations WHERE name=?", BACKFILL), "it runs once");
+  const { db, get, run, now } = await import("../lib/db");
+  const { eraseAccount } = await import("../lib/erase");
+  const mine = Number(run("INSERT INTO team_messages (project_id, user_id, text, created_at) VALUES (?,3,'hi @[2]',?)", pid, now()).lastInsertRowid);
+  const theirs = Number(run("INSERT INTO team_messages (project_id, user_id, text, created_at) VALUES (?,2,'hello @[3]',?)", pid, now()).lastInsertRowid);
+  run("INSERT INTO team_mentions (message_id, project_id, user_id) VALUES (?,?,2),(?,?,3)", mine, pid, theirs, pid);
+  run("INSERT INTO team_reactions (message_id, project_id, user_id, emoji, created_at) VALUES (?,?,2,'👍',?),(?,?,3,'👍',?)", mine, pid, now(), theirs, pid, now());
+  run("INSERT INTO team_prefs (project_id, user_id, mute) VALUES (?,3,'mentions')", pid);
+  run("INSERT INTO reports (by_id, kind, target_id, reason, snapshot, created_at) VALUES (2,'team_message',?,'spam','{\"text\":\"hi\"}',?)", mine, now());
+  db.transaction(() => eraseAccount(db, 3)).immediate();
+  assert.equal(get("SELECT COUNT(*) n FROM team_mentions").n, 0, "mentions in their message and of them");
+  assert.equal(get("SELECT COUNT(*) n FROM team_reactions").n, 0, "reactions on their message and by them");
+  assert.equal(get("SELECT COUNT(*) n FROM team_prefs WHERE user_id=3").n, 0);
+  assert.equal(get("SELECT snapshot FROM reports WHERE target_id=?", mine).snapshot, null, "the reported copy of their words goes");
+  assert.ok(get("SELECT 1 FROM team_messages WHERE id=?", theirs), "a teammate's message stays");
 });
 
 test("chat paging: a tab that fell far behind gets every message, in order, with no gaps", async () => {

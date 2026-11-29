@@ -2,8 +2,8 @@ import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
 import { FAKE, sampleSql } from "./sample";
+import { dbFile } from "./db-path";
 import { baseDomain, domainOf, guessName, matchCollege, slugify } from "./domains";
-import { backfillActors } from "./backfill";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS commission_milestones (id INTEGER PRIMARY KEY, commis
 CREATE TABLE IF NOT EXISTS gifts (id INTEGER PRIMARY KEY, college_id INTEGER, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT DEFAULT '', created_at INTEGER NOT NULL);
 -- One row per person per day they opened Connect (day = days since 1970 in India time), with how many pages they loaded. For the admin analytics.
 CREATE TABLE IF NOT EXISTS activity (day INTEGER NOT NULL, user_id INTEGER NOT NULL, hits INTEGER DEFAULT 1, PRIMARY KEY (day, user_id));
--- AI proof check reports (lib/proofcheck.ts), as JSON. The last five per project are kept.
+-- AI proof check reports (lib/proofcheck.ts), as JSON. At most the last five per project are kept.
 CREATE TABLE IF NOT EXISTS proof_checks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, by_id INTEGER, report TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS proof_checks_project ON proof_checks (project_id, id);
 -- Team chat: one group conversation per project, for its current team (lib/teamchat.ts). kind is text, image or system.
@@ -151,8 +151,6 @@ CREATE TABLE IF NOT EXISTS team_task_events (
   field TEXT NOT NULL, old TEXT, new TEXT, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS team_task_events_task ON team_task_events (task_id, version);
--- One-time upgrades that have already run on this database (lib/backfill.ts).
-CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
 -- Each person's settings for a project's chat. mute: 'all' (every message alerts and counts), 'mentions' (only when
 -- someone mentions them) or 'none' (no alerts; the badge still counts mentions).
 CREATE TABLE IF NOT EXISTS team_prefs (project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, mute TEXT NOT NULL DEFAULT 'all', PRIMARY KEY (project_id, user_id));
@@ -248,13 +246,16 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   // When someone left a project or was voted gone, for the credit history on profiles.
   ["members", "left_at", "INTEGER"],
   ["projects", "invited_at", "INTEGER"], // when reviewers were picked; empty for projects sent for review under the old rule
-  // Lines about a person keep the person's id and the rest of the line, never their name (lib/actors.ts), so an alias
-  // or "Deleted user" shows instead of an old name. updates already has user_id for the person.
-  ["team_messages", "actor_id", "INTEGER"],
-  ["team_messages", "body", "TEXT"],
+  // Whom a stored line names; the text itself holds only a slot for the name (lib/identity.ts). 0: nobody, or nobody known.
+  // Empty: written before this, when lines held the name itself (scripts/backfill-names.js).
+  ["updates", "actor_id", "INTEGER"],
   ["notifications", "actor_id", "INTEGER"],
-  ["notifications", "body", "TEXT"],
-  ["updates", "body", "TEXT"],
+  ["team_messages", "actor_id", "INTEGER"],
+  // Whose words an inbox entry quotes (a question, answer, note, post, feedback or evidence title), so it goes with their
+  // account. 0: nobody's. Empty: written before this, when lib/erase.js has to work it out.
+  ["notifications", "author_id", "INTEGER"],
+  // Set when an admin deletes their account, so skills they signed for still count. It gives no powers.
+  ["users", "was_admin", "INTEGER DEFAULT 0"],
   // Tasks: a version that rises with every change (edits made from an older one are checked), and a 30-day trash.
   ["team_tasks", "version", "INTEGER NOT NULL DEFAULT 1"],
   ["team_tasks", "deleted_at", "INTEGER"],
@@ -279,8 +280,6 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ["reports", "file_key", "TEXT"],
 ];
 
-const file = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "connect.db");
-
 function open() {
   // `next build` runs many workers at once and pre-renders nothing from data, so each gets a private in-memory
   // database instead of all of them racing to create and lock the same file.
@@ -289,6 +288,7 @@ function open() {
     m.transaction(() => migrate(m)).immediate();
     return m;
   }
+  const file = dbFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // Wait up to 30 seconds for a lock rather than failing: during `next build` several workers open the same file at once.
   const d = new Database(file, { timeout: 30_000 });
@@ -313,7 +313,6 @@ function migrate(d: Database.Database) {
   assignColleges(d);
   ensureHomeCollege(d);
   markFakePeople(d);
-  backfillActors(d);
 }
 
 /* Invented people carry "(fake)" in the name itself, so every page, message, preview and export shows it. The triggers

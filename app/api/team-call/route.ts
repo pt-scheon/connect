@@ -7,6 +7,7 @@ import { push } from "@/lib/push";
 import { teamAccess, teamRecipients } from "@/lib/teamchat";
 import { publishTeam } from "@/lib/realtime";
 import { alertable } from "@/lib/hub";
+import { NAME } from "@/lib/identity";
 import { inCall, joinCall, leaveCall, sendSignal } from "@/lib/teamspace";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       // The rest of the team hears about it: inbox, and a notification on devices with alerts on.
       const kind = r.video ? "video" : "voice";
       for (const to of alertable(p.id, teamRecipients(p.id, me.id))) {
-        notify(to, `started a team ${kind} call in ${p.name}`, `/projects/${p.id}/chat`, me.id);
+        notify(to, `${NAME} started a team ${kind} call in ${p.name}`, `/projects/${p.id}/chat`, me.id);
         void push(to, { type: "team", project: p.id, title: `${p.name} team call`, text: `${me.name} started a ${kind} call. Tap to join.`, url: `/projects/${p.id}/chat` }, { ttl: 120, urgent: true });
       }
     }

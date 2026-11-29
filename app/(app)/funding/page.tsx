@@ -45,7 +45,7 @@ export default async function Funding() {
               <div key={c.id} className="card">
                 <div className="row between"><h3>{c.title}</h3><span className="mono">up to {inr(c.amount)}</span></div>
                 <span className="muted">{c.about}</span>
-                <span className="small">From <Link href={`/u/${by.id}`}>{by.name}</Link>, class of {by.grad_year}. Team needs {c.min_credit} combined credit and at least one member who has shipped before.</span>
+                <span className="small">From <Link href={`/u/${by.id}`}>{by.name}</Link>{by.grad_year ? `, class of ${by.grad_year}` : ""}. Team needs {c.min_credit} combined credit and at least one member who has shipped before.</span>
                 {!own && myProjects.map((p) => {
                   const tc = teamCredit(p.id), app = apps.find((a) => a.call_id === c.id && a.project_id === p.id);
                   return (

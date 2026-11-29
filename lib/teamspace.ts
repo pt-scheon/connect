@@ -4,6 +4,7 @@ import { systemLine } from "./teamchat";
 import { namesFor, renderTokens, tokenIds } from "./mentions";
 import { shownName } from "./actors";
 import { allow } from "./notify";
+import { NAME } from "./identity";
 
 /* A project's team space, beside its team chat (lib/teamchat.ts): pinned messages, Notion-style notes, a task board
    and team calls. Like the chat, all of it is for the project's current team only; the pages and API routes check
@@ -38,9 +39,9 @@ export function setPin(projectId: number, messageId: number, by: { id: number; n
   const pinned = !!get("SELECT 1 FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId);
   if (on === pinned) return null;
   if (!on) { run("DELETE FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId); return null; }
-  if ((get("SELECT COUNT(*) n FROM team_pins WHERE project_id=?", projectId)?.n ?? 0) >= MAX_PINS) return `Up to ${MAX_PINS} pinned messages. Unpin one first.`;
+  if ((get("SELECT COUNT(*) n FROM team_pins WHERE project_id=? AND message_id>0", projectId)?.n ?? 0) >= MAX_PINS) return `Up to ${MAX_PINS} pinned messages. Unpin one first.`;
   run("INSERT INTO team_pins (project_id, message_id, by_id, created_at) VALUES (?,?,?,?)", projectId, messageId, by.id, now());
-  systemLine(projectId, "pinned a message", by.id);
+  systemLine(projectId, `${NAME} pinned a message`, by.id);
   return null;
 }
 
@@ -337,7 +338,7 @@ export function joinCall(projectId: number, me: { id: number; name: string }, de
     if (!c) {
       const id = Number(run("INSERT INTO team_calls (project_id, started_by, video, created_at) VALUES (?,?,?,?)", projectId, me.id, video ? 1 : 0, now()).lastInsertRowid);
       c = get("SELECT * FROM team_calls WHERE id=?", id)!;
-      systemLine(projectId, `started a team ${video ? "video" : "voice"} call`, me.id);
+      systemLine(projectId, `${NAME} started a team ${video ? "video" : "voice"} call`, me.id);
       started = true;
     }
     const inIt = callPeople(c.id);
@@ -373,13 +374,15 @@ export const inCall = (callId: number, userId: number, device: string) =>
 export function dropFromCall(projectId: number, userId: number) {
   const c = activeCall(projectId);
   if (!c) return;
-  for (const p of all("SELECT device FROM team_call_people WHERE call_id=? AND user_id=? AND left_at IS NULL", c.id, userId)) {
+  const tabs = all("SELECT device FROM team_call_people WHERE call_id=? AND user_id=? AND left_at IS NULL", c.id, userId);
+  for (const p of tabs) {
     run("UPDATE team_call_people SET left_at=? WHERE call_id=? AND user_id=? AND device=?", now(), c.id, userId, p.device);
     const who = { user: userId, device: p.device as string };
     sendSignal(c.id, who, who, "removed", null);
     tellOthers(c.id, who, "left", null);
   }
-  sweepCall(c.id);
+  // Only when they were in it: the call may now be empty.
+  if (tabs.length) sweepCall(c.id);
 }
 
 /* The live stream marks the tab as still there. */
@@ -397,12 +400,4 @@ export function callStatus(projectId: number): { id: number; video: boolean; sin
   return { id: c.id, video: !!c.video, since: c.created_at, people: people.filter((p) => !seen.has(p.user) && seen.add(p.user)).map((p) => ({ id: p.user, name: p.name, picture: p.picture })) };
 }
 
-/* ---------- when someone deletes their account ---------- */
-/* Notes and tasks belong to the team, so they stay ("Deleted user" as their author); the person's calls go, and
-   their tasks are left unassigned. */
-export function forgetTeamspace(userId: number) {
-  run("DELETE FROM team_call_people WHERE user_id=?", userId);
-  run("DELETE FROM team_signals WHERE to_id=? OR from_id=?", userId, userId);
-  run("UPDATE team_tasks SET assignee_id=NULL WHERE assignee_id=?", userId);
-}
 export const pinPreview = (p: Pin) => `${p.from}: ${short(p.text || "Photo")}`;

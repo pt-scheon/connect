@@ -94,8 +94,8 @@ export function collegeWork(me: Row, college: Row) {
     .filter((x) => !x.path.startsWith("No one"))
     .slice(0, 3);
   const updates = updateLines(all(
-    `SELECT up.*, p.name, u.name uname, u.deleted udeleted FROM updates up JOIN projects p ON p.id=up.project_id LEFT JOIN users u ON u.id=up.user_id
-     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid));
+    `SELECT up.*, p.name FROM updates up JOIN projects p ON p.id=up.project_id
+     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? AND up.text<>'' ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid));
   const classmates = Number(get("SELECT COUNT(*) n FROM users WHERE college_id=? AND role='student' AND verified=1 AND suspended=0 AND deleted=0", cid)?.n ?? 0);
   return { items, forYou, canReview, near, updates, classmates, standing: mine };
 }

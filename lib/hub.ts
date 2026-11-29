@@ -1,6 +1,7 @@
 import { all, get, run, type Row } from "./db";
 import { conversations, previewOf, unreadMessages } from "./chat";
-import { lineText, shownName } from "./actors";
+import { shownName } from "./actors";
+import { lineText } from "./identity";
 import { UNREAD_WHERE, namesFor, renderTokens, tokenIds } from "./mentions";
 
 /* The Messages hub (app/(app)/messages): every project the person is on and every direct conversation, in one list.
@@ -70,7 +71,7 @@ const projectPreview = (r: Row | undefined, meId: number, blocked: Set<number>):
   const names = r.kind === "system" ? new Map<number, string>() : namesFor(tokenIds(r.text));
   const words = renderTokens(String(r.text ?? ""), (id) => names.get(id));
   const label = r.kind === "file" ? `File: ${r.file_name ?? "file"}` : LABEL[r.kind] ?? (r.ref_kind ? `Shared a ${r.ref_kind === "task" ? "task" : "page"}` : "");
-  const body = r.kind === "system" ? lineText(r, r.actor_id ? shownName(r.aname, r.adeleted) : null)
+  const body = r.kind === "system" ? lineText(r)
     : r.deleted_at ? (r.deleted_kind === "lead" ? "Message removed by the lead" : r.deleted_kind === "admin" ? "Message removed by a college admin" : "Message deleted")
     : r.user_id && blocked.has(r.user_id) ? "Message from someone you blocked"
     : label && words ? `${label}: ${words}` : label || words;

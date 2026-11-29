@@ -45,7 +45,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   if (p.hidden && !mine && !me.admin && !iWasInvited) notFound();
   if (!mine) noteView(me.id, id); // teaches this person's For you order; private to them
   const comments = all("SELECT c.*, u.name, u.picture, u.id uid FROM comments c JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.created_at, c.id", id);
-  const updates = updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id));
+  const updates = updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? AND up.text<>'' ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id));
   const onTeam = mine?.mstatus === "active";
   const following = !!get("SELECT 1 FROM follows WHERE project_id=? AND user_id=?", id, me.id);
   const followers = get("SELECT COUNT(*) n FROM follows WHERE project_id=?", id).n as number;
@@ -93,6 +93,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   const live = p.live_url ? get("SELECT * FROM live_checks WHERE project_id=? AND url=? ORDER BY id DESC LIMIT 1", id, p.live_url) : null;
   // The AI proof check: the team (before review), its reviewers and admins. Same rule as runProofCheck.
   const proofCheck = p.status !== "dropped" && (onTeam || canReview || !!me.admin);
+  const judge = !!(canReview || me.admin); // only they learn whether an anonymous teammate's hidden name matched
   const iReviewed = reviews.some((r) => r.reviewer_id === me.id);
   const lastMove = get("SELECT MAX(created_at) t FROM updates WHERE project_id=?", id)?.t ?? p.created_at;
   const quietDays = Math.floor((now() - lastMove) / 86400);
@@ -100,7 +101,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   const pskills = all("SELECT skill FROM project_skills WHERE project_id=? ORDER BY rowid", id).map((r) => r.skill as string);
   const ticks = all("SELECT * FROM member_skills WHERE project_id=?", id);
   const reviewerIds = new Set<number>([...reviews.map((r) => r.reviewer_id as number), ...all("SELECT reviewer_id FROM review_log WHERE project_id=?", id).map((r) => r.reviewer_id as number)]);
-  const adminIds = new Set<number>(all("SELECT id FROM users WHERE admin=1 AND college_id=?", me.college_id).map((r) => r.id as number));
+  const adminIds = new Set<number>(all("SELECT id FROM users WHERE (admin=1 OR was_admin=1) AND college_id=?", me.college_id).map((r) => r.id as number));
   const confirmed = shipped ? confirmedSkills(active.map((t) => t.id as number), ticks, reviewerIds, adminIds) : new Map<number, Map<string, number[]>>();
   const myTicks = new Set(ticks.filter((x) => x.by_id === me.id).map((x) => `${x.user_id}:${x.skill}`));
   const legacy = shipped && (p.shipped_at ?? 0) < RULES.cutover;
@@ -218,7 +219,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
               {iReviewed && <span className="small muted">You have reviewed this. Picking again replaces your verdict.</span>}
             </div>
           )}
-          {p.status === "review" && proofCheck && <ProofCheck projectId={id} canRun />}
+          {p.status === "review" && proofCheck && <ProofCheck projectId={id} canRun judge={judge} />}
 
           {onTeam && (() => {
             const fresh = unreadTeam(id, me.id);
@@ -400,7 +401,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
           {onTeam && !lead && open && (
             <F action={A.leaveProject} back={back} hidden={{ id }} confirm="Leave this project?"><button className="btn danger sm">Leave project{mine.stake ? ` · lose your ${mine.stake} stake` : ""}</button></F>
           )}
-          {p.status !== "review" && proofCheck && <ProofCheck projectId={id} canRun />}
+          {p.status !== "review" && proofCheck && <ProofCheck projectId={id} canRun judge={judge} />}
 
           <div className="card" id="questions">
             <h2>Questions</h2>
@@ -515,7 +516,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
           {grant && (
             <div className="card">
               <span className="label">Alumni funding</span>
-              <div className="stat"><b>{inr(grant.amount)}</b><span className="small muted">from <Link href={`/u/${grant.alum_id}`}>{grant.alum_name}</Link>, class of {grant.grad_year}</span></div>
+              <div className="stat"><b>{inr(grant.amount)}</b><span className="small muted">from <Link href={`/u/${grant.alum_id}`}>{grant.alum_name}</Link>{grant.grad_year ? `, class of ${grant.grad_year}` : ""}</span></div>
               {parts.map((x) => (
                 <div key={x.id} className="part-row small">
                   <span>{x.title}</span>
