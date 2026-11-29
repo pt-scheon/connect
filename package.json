@@ -30,6 +30,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/web-push": "3.6.4",
+    "railway": "3.19.1",
     "tsx": "^4.23.15",
     "typescript": "^5"
   }
