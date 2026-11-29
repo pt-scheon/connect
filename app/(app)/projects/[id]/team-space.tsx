@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { teamCallStatus } from "@/app/team-actions";
 import { usePull } from "@/app/live";
@@ -31,6 +31,15 @@ export function TeamSpace({ project, team, me, anon = false, chatUnread, call: f
   const [gone, setGone] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => { if (tab === "chat") setUnread(0); }, [tab]);
+  // "Join" on the incoming-call popup (app/calls/team-alert.tsx) opens this page with ?join=1: join the call on now.
+  const router = useRouter();
+  useEffect(() => {
+    const u = new URL(location.href);
+    if (!u.searchParams.has("join")) return;
+    u.searchParams.delete("join");
+    router.replace(u.pathname + u.search + u.hash, { scroll: false });
+    if (first) setJoined({ video: first.video });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Is a call on, and is this person still on the team? Asked when the tab's live stream says the team's calls or
   // the person's teams changed, and every 15 seconds besides, so the "Join" bar appears when a teammate starts a call.

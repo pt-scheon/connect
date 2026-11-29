@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { all, get, run, now, db, type Row } from "./db";
-import { systemLine } from "./teamchat";
+import { systemLine, teamAccess } from "./teamchat";
+import { alertable } from "./hub";
 import { namesFor, renderTokens, tokenIds } from "./mentions";
 import { shownName } from "./actors";
 import { allow } from "./notify";
@@ -401,3 +402,29 @@ export function callStatus(projectId: number): { id: number; video: boolean; sin
 }
 
 export const pinPreview = (p: Pin) => `${p.from}: ${short(p.text || "Photo")}`;
+
+export type IncomingTeamCall = { id: number; project: number; projectName: string; video: boolean; since: number; from: { id: number; name: string; picture: string | null } | null };
+/* Team calls on this person's teams that are on now and that they are not in: what the incoming-call popup shows.
+   Only calls from the last ten minutes, only on teams whose chat alerts they have on (lib/hub.ts alertable), and
+   never one started by someone they blocked. */
+export function incomingCalls(me: Row): IncomingTeamCall[] {
+  const rows = all(
+    `SELECT c.id, c.project_id, c.video, c.created_at, c.started_by FROM team_calls c
+     JOIN members m ON m.project_id=c.project_id AND m.user_id=? AND m.status='active'
+     WHERE c.ended_at IS NULL AND c.created_at>?
+       AND EXISTS (SELECT 1 FROM team_call_people x WHERE x.call_id=c.id AND x.left_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM team_call_people x WHERE x.call_id=c.id AND x.user_id=? AND x.left_at IS NULL)
+       AND (c.started_by IS NULL OR c.started_by NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?))
+     ORDER BY c.id DESC LIMIT 5`, me.id, now() - 600, me.id, me.id);
+  const calls: IncomingTeamCall[] = [];
+  for (const c of rows) {
+    const t = teamAccess(me, c.project_id);
+    if (!t || !alertable(t.p.id, [me.id], [], c.started_by ?? undefined).length) continue;
+    const u = c.started_by ? get("SELECT id, name, picture, deleted FROM users WHERE id=?", c.started_by) : null;
+    calls.push({
+      id: c.id, project: t.p.id, projectName: t.p.name, video: !!c.video, since: c.created_at,
+      from: u && !u.deleted ? { id: u.id, name: u.name, picture: u.picture ?? null } : null,
+    });
+  }
+  return calls;
+}

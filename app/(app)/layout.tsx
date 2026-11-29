@@ -11,6 +11,7 @@ import { ConsentBanner } from "@/app/consent";
 import { CONSENT_COOKIE, readConsent } from "@/lib/consent";
 import { isMember } from "@/lib/college";
 import { CallProvider } from "@/app/calls/ui";
+import { TeamCallAlert } from "@/app/calls/team-alert";
 import { UnreadBadge } from "@/app/unread-badge";
 import { unreadTotals } from "@/lib/hub";
 import { LiveStart } from "@/app/live";
@@ -65,6 +66,7 @@ export default async function MemberLayout({ children }: { children: React.React
         {!consent && <ConsentBanner action={setConsent} />}
         {member && <LiveStart />}
         {member && <CallProvider anon={!!me?.anon} />}
+        {member && <TeamCallAlert />}
         {member && <BottomNav me={me.id} dms={dms} unread={unread} />}
         {member && <Shortcuts />}
         {signedIn && <UnreadBadge messages={dms} inbox={unread} />}

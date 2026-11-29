@@ -11,11 +11,11 @@ import {
 import { publishTeam } from "@/lib/realtime";
 import { alertable } from "@/lib/hub";
 import {
-  callStatus, noteCreate, noteGet, noteImportant, noteList, noteSave, noteTrash, pins, setPin, taskAdd, taskDelete, taskEdit, taskList, taskRestore, taskTrash, trashList,
-  TASK_EDITS, type Note, type NoteHead, type Pin, type Task, type TrashedTask,
+  callStatus, incomingCalls, noteCreate, noteGet, noteImportant, noteList, noteSave, noteTrash, pins, setPin, taskAdd, taskDelete, taskEdit, taskList, taskRestore, taskTrash, trashList,
+  TASK_EDITS, type IncomingTeamCall, type Note, type NoteHead, type Pin, type Task, type TrashedTask,
 } from "@/lib/teamspace";
 export type { SearchHit, TeamCard, TeamMsg } from "@/lib/teamchat";
-export type { Note, NoteHead, Pin, Task, TrashedTask } from "@/lib/teamspace";
+export type { IncomingTeamCall, Note, NoteHead, Pin, Task, TrashedTask } from "@/lib/teamspace";
 
 /* Everything in a project's team space: only the project's current team, at the same college (lib/teamchat.ts teamAccess). */
 async function teammate(projectId: number): Promise<{ me: Row; p: Row } | null> {
@@ -268,4 +268,11 @@ export async function teamTaskTrash(projectId: number): Promise<{ trash: Trashed
 export async function teamCallStatus(projectId: number): Promise<{ call: ReturnType<typeof callStatus> } | { error: string }> {
   const t = await teammate(projectId);
   return t ? { call: callStatus(t.p.id) } : NO;
+}
+
+/* ---------- incoming team calls ---------- */
+/* Team calls this person could join now, for the popup on every page (app/calls/team-alert.tsx; lib/teamspace.ts). */
+export async function incomingTeamCalls(): Promise<{ calls: IncomingTeamCall[] } | { error: string }> {
+  const me = await currentUser();
+  return me?.onboarded ? { calls: incomingCalls(me) } : { error: "Sign in first." };
 }

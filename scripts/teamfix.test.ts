@@ -277,3 +277,33 @@ test("permissions: only the current team gets into a team space, whoever else as
   run("UPDATE users SET suspended=1 WHERE id=2");
   assert.equal(teamAccess(get("SELECT * FROM users WHERE id=2"), pid), null, "a suspended account is out");
 });
+
+test("incoming team calls: the rest of the team gets the popup, unless they are in it, muted the chat or blocked the caller", async () => {
+  const pid = await setup();
+  const { get, run } = await import("../lib/db");
+  const { joinCall, leaveCall, incomingCalls } = await import("../lib/teamspace");
+  const u = (id: number) => get("SELECT * FROM users WHERE id=?", id)!;
+  const ids = (id: number) => incomingCalls(u(id)).map((c) => c.id);
+
+  const r = joinCall(pid, u(1), "riya-device-0001", true);
+  assert.ok(!("error" in r));
+  const call = (r as { call: number }).call;
+  assert.deepEqual(ids(1), [], "the caller is in it");
+  assert.deepEqual(incomingCalls(u(2)), [{ id: call, project: pid, projectName: "Attend", video: true, since: get("SELECT created_at FROM team_calls WHERE id=?", call).created_at, from: { id: 1, name: "Riya Patil", picture: null } }]);
+  assert.deepEqual(ids(4), [], "a classmate who is not on the team");
+  assert.deepEqual(ids(5), [], "someone at another college");
+
+  joinCall(pid, u(2), "arjun-device-0001", true);
+  assert.deepEqual(ids(2), [], "gone once they join, on any device");
+  assert.deepEqual(ids(3), [call]);
+  run("INSERT INTO team_prefs (project_id, user_id, mute) VALUES (?,3,'none')", pid);
+  assert.deepEqual(ids(3), [], "muted chat: no popup");
+  run("UPDATE team_prefs SET mute='all' WHERE user_id=3");
+  run("INSERT INTO blocks (user_id, blocked_id) VALUES (3,1)");
+  assert.deepEqual(ids(3), [], "blocked the person who started it");
+  run("DELETE FROM blocks");
+
+  leaveCall(call, 1, "riya-device-0001");
+  leaveCall(call, 2, "arjun-device-0001");
+  assert.deepEqual(ids(3), [], "gone once the call is over");
+});

@@ -9,6 +9,7 @@ import { ConsentBanner } from "@/app/consent";
 import { CONSENT_COOKIE, readConsent } from "@/lib/consent";
 import { isMember } from "@/lib/college";
 import { CallProvider } from "@/app/calls/ui";
+import { TeamCallAlert } from "@/app/calls/team-alert";
 import { BottomNav } from "@/app/bottom-nav";
 import { UnreadBadge } from "@/app/unread-badge";
 import { unreadTotals } from "@/lib/hub";
@@ -59,6 +60,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
         {!consent && <ConsentBanner action={setConsent} />}
         {member && <LiveStart />}
         {member && <CallProvider anon={!!me?.anon} />}
+        {member && <TeamCallAlert />}
         {member && <BottomNav me={me.id} dms={dms} unread={unread} />}
         {signedIn && <UnreadBadge messages={dms} inbox={unread} />}
       </body>
