@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS commission_milestones (id INTEGER PRIMARY KEY, commis
 CREATE TABLE IF NOT EXISTS gifts (id INTEGER PRIMARY KEY, college_id INTEGER, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT DEFAULT '', created_at INTEGER NOT NULL);
 -- One row per person per day they opened Connect (day = days since 1970 in India time), with how many pages they loaded. For the admin analytics.
 CREATE TABLE IF NOT EXISTS activity (day INTEGER NOT NULL, user_id INTEGER NOT NULL, hits INTEGER DEFAULT 1, PRIMARY KEY (day, user_id));
--- AI proof check reports (lib/proofcheck.ts), as JSON. The last five per project are kept.
+-- AI proof check reports (lib/proofcheck.ts), as JSON. At most the last five per project are kept.
 CREATE TABLE IF NOT EXISTS proof_checks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, by_id INTEGER, report TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS proof_checks_project ON proof_checks (project_id, id);
 -- Team chat: one group conversation per project, for its current team (lib/teamchat.ts). kind is text, image or system.
@@ -233,6 +233,11 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ["updates", "actor_id", "INTEGER"],
   ["notifications", "actor_id", "INTEGER"],
   ["team_messages", "actor_id", "INTEGER"],
+  // Whose words an inbox entry quotes (a question, answer, note, post, feedback or evidence title), so it goes with their
+  // account. 0: nobody's. Empty: written before this, when lib/erase.js has to work it out.
+  ["notifications", "author_id", "INTEGER"],
+  // Set when an admin deletes their account, so skills they signed for still count. It gives no powers.
+  ["users", "was_admin", "INTEGER DEFAULT 0"],
 ];
 
 function open() {

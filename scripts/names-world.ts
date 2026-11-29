@@ -38,6 +38,8 @@ export type Who = keyof typeof CAST;
 export const ACTORS: Who[] = ["lead", "joiner", "removed", "mate", "alum", "newcomer", "returning"];
 
 type Where = "updates" | "team" | Who; // a person means that person's inbox
+/* Lines that quote what the person typed. Deleting their account takes these back (lib/erase.js). */
+const QUOTES = /asked about Kite: |asked to join Kite as Builder: |added evidence to check: |says you were on their team at /;
 /* The 32 lines, with the names as they should read now. */
 export const LINES: [by: Who, where: Where, text: (name: string) => string][] = [
   ["lead", "updates", (n) => `${n} posted the project`],
@@ -267,6 +269,10 @@ export async function assertNamedNow(w: World, label: string, expected?: (by: Wh
   assert.deepEqual(raw, [], `${label}: a name slot reached a reader unfilled`);
   for (const [by, where, text] of LINES) {
     if (where !== "updates" && where !== "team" && !s.inboxes[where]) continue; // that inbox went with its account
+    if (w.u(by).deleted && QUOTES.test(text("…"))) {
+      assert.ok(![...s.inboxes[where as Who], ...s.exported[where as Who]].some((l) => l.includes(text(""))), `${label}: “${text("…")}” quotes a deleted account`);
+      continue;
+    }
     const allowed = [expected ? expected(by, text("…")) : (w.u(by).name as string)].flat().map(text), want = allowed.join("” or “");
     const shows = (shown: string | string[]) => allowed.some((line) => shown.includes(line));
     if (where === "updates") assert.ok(shows(s.project), `${label}: project page should show “${want}”`);

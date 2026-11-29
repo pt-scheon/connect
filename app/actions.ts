@@ -17,8 +17,8 @@ import { domainOf, isEmail, isPublicMail, slugify } from "@/lib/domains";
 import { notify, logUpdate, allow, deviceName } from "@/lib/notify";
 import { CONSENT_COOKIE, CONSENT_DAYS } from "@/lib/consent";
 import { systemLine } from "@/lib/teamchat";
-import { NAME, renameSignals } from "@/lib/identity";
-import { forgetTeamspace } from "@/lib/teamspace";
+import { NAME } from "@/lib/identity";
+import { eraseAccount } from "@/lib/erase";
 import { resumeFacts, writeResume } from "@/lib/resume";
 import { parseSkills } from "@/lib/skills";
 import { needsFromList } from "@/lib/relevance";
@@ -397,7 +397,7 @@ export async function requestJoin(fd: FormData) {
   if ((compute().get(me.id)?.credit ?? 0) < RULES.stake) fail(`You need ${RULES.stake} free credit to stake. Finish what you have joined first.`);
   const note = s("note", 400);
   run("INSERT INTO requests (role_id, project_id, user_id, note) VALUES (?,?,?,?)", r.id, p.id, me.id, note);
-  notify(p.lead_id, `${NAME} asked to join ${p.name} as ${r.title}${note ? `: "${note.length > 80 ? note.slice(0, 77) + "..." : note}"` : ""}`, `/projects/${p.id}#requests`, me.id);
+  notify(p.lead_id, `${NAME} asked to join ${p.name} as ${r.title}${note ? `: "${note.length > 80 ? note.slice(0, 77) + "..." : note}"` : ""}`, `/projects/${p.id}#requests`, me.id, { author: note ? me.id : 0 });
   done(back, `Request sent. ${RULES.stake} credit is held until the team answers.`);
 }
 export async function withdrawRequest(fd: FormData) {
@@ -712,8 +712,8 @@ export async function submitEvidence(fd: FormData) {
     if (mailReady()) await sendMail(work, "Confirm your internship on Connect", `${me.name} listed an internship on Connect: "${title}".\n\nIf that is you, your code is ${code}. It expires in 15 minutes.\nIf it is not, ignore this email.`);
     else if (process.env.NODE_ENV !== "production") console.log(`[connect] work email code for evidence ${id}: ${code}`);
   }
-  if (mate) notify(mate.id, `${NAME} says you were on their team at ${title}. Confirm it if that is true.`, `/u/${me.id}?tab=work#evidence`, me.id);
-  for (const a of all("SELECT id FROM users WHERE admin=1 AND college_id=?", me.college_id)) notify(a.id, `${NAME} added evidence to check: ${title}`, "/admin#evidence", me.id);
+  if (mate) notify(mate.id, `${NAME} says you were on their team at ${title}. Confirm it if that is true.`, `/u/${me.id}?tab=work#evidence`, me.id, { author: me.id });
+  for (const a of all("SELECT id FROM users WHERE admin=1 AND college_id=?", me.college_id)) notify(a.id, `${NAME} added evidence to check: ${title}`, "/admin#evidence", me.id, { author: me.id });
   done(back + "#evidence", code ? `Added. A code was sent to ${work}; enter it to confirm.` : "Added. It counts once it is checked.");
 }
 function settle(e: Row, status: "verified" | "rejected", method: string, by: number, note = "") {
@@ -1119,7 +1119,7 @@ export async function setSuspended(fd: FormData) {
   const { me, back, n, fail } = await ctx(fd, false);
   if (!me.admin) fail("Admins only.");
   if (n("user") === me.id) fail("You cannot suspend yourself.");
-  if (!run("UPDATE users SET suspended=? WHERE id=? AND admin=0 AND (college_id=? OR ?)", n("on") ? 1 : 0, n("user"), me.college_id, me.super ? 1 : 0).changes) fail("You can only act on people at your college.");
+  if (!run("UPDATE users SET suspended=? WHERE id=? AND admin=0 AND deleted=0 AND (college_id=? OR ?)", n("on") ? 1 : 0, n("user"), me.college_id, me.super ? 1 : 0).changes) fail("You can only act on people at your college.");
   done(back, n("on") ? "Suspended. They are signed out and cannot sign in." : "Restored.");
 }
 export async function setHidden(fd: FormData) {
@@ -1223,9 +1223,9 @@ export async function postComment(fd: FormData) {
   if (team.includes(me.id)) {
     // The team answered: tell the outsiders who asked.
     for (const r of all("SELECT DISTINCT user_id FROM comments WHERE project_id=? AND user_id<>?", p!.id, me.id))
-      if (!team.includes(r.user_id)) notify(r.user_id, `${p!.name} replied: ${short}`, `/projects/${p!.id}#questions`);
+      if (!team.includes(r.user_id)) notify(r.user_id, `${p!.name} replied: ${short}`, `/projects/${p!.id}#questions`, 0, { author: me.id });
   } else {
-    for (const id of team) notify(id, `${NAME} asked about ${p!.name}: ${short}`, `/projects/${p!.id}#questions`, me.id);
+    for (const id of team) notify(id, `${NAME} asked about ${p!.name}: ${short}`, `/projects/${p!.id}#questions`, me.id, { author: me.id });
   }
   done(back + "#questions");
 }
@@ -1302,36 +1302,16 @@ export async function toggleOpen(fd: FormData) {
   run("UPDATE users SET open_to_join=1-open_to_join WHERE id=?", me.id);
   done(back, me.open_to_join ? "You are no longer marked as open to projects." : "Project leads can now see you are open to join.");
 }
-/* Deleting an account removes everything about the person. Their place in past teams stays, shown as
-   "Deleted user", and so do vouches they gave, because teammates' signed history and credit depend on them. */
+/* Deleting an account erases what lib/erase.js lists, with the copies in other people's inboxes. Their place in past
+   teams stays, shown as "Deleted user", and so do vouches they gave, because teammates' signed history and credit depend on them. */
 export async function deleteAccount(fd: FormData) {
   const { me, s, fail } = await ctx(fd, false);
   if (s("confirm").toLowerCase() !== "delete") fail('Type "delete" to confirm.');
   if (me.super && get("SELECT COUNT(*) n FROM users WHERE super=1 AND deleted=0").n <= 1) fail("You are the only site admin. Add another one first.");
+  // It reads before it writes, so it takes the write lock at the start.
   db.transaction(() => {
-    run(`UPDATE users SET name='Deleted user', email=NULL, college_email=NULL, picture=NULL, about='', skills='', resume=NULL,
-         github='', linkedin='', website='', sub=?, admin=0, super=0, email_notes=0, open_to_join=0, deleted=1, suspended=1 WHERE id=?`, `deleted:${me.id}:${crypto.randomUUID()}`, me.id);
-    for (const f of all("SELECT file_key FROM evidence WHERE user_id=? AND file_key IS NOT NULL", me.id)) removeFile(f.file_key);
-    // Their uploaded photo, and the real name and photo anonymous mode kept aside, go too. Stored lines about them hold
-    // only their id, so those now read "Deleted user", and so does a ring still waiting to be delivered.
-    renameSignals(me.id);
-    if (me.photo_key) removeFile(me.photo_key);
-    run("UPDATE users SET photo_key=NULL, photo_mime=NULL, real_name=NULL, real_picture=NULL, alias=NULL, anon=0 WHERE id=?", me.id);
-    for (const q of ["DELETE FROM identities WHERE user_id=?", "DELETE FROM codes WHERE user_id=?", "DELETE FROM notifications WHERE user_id=?",
-      "DELETE FROM claims WHERE user_id=?", "DELETE FROM evidence WHERE user_id=?", "DELETE FROM commission_apps WHERE user_id=? AND status='pending'",
-      "UPDATE commissions SET status='cancelled' WHERE client_id=? AND status='open'", "DELETE FROM review_invites WHERE reviewer_id=?", "DELETE FROM club_members WHERE user_id=?", "DELETE FROM comments WHERE user_id=?", "DELETE FROM follows WHERE user_id=?", "DELETE FROM feedback WHERE user_id=?", "DELETE FROM trusted_devices WHERE user_id=?", "DELETE FROM login_codes WHERE user_id=?", "DELETE FROM project_seen WHERE user_id=?", "DELETE FROM activity WHERE user_id=?",
-      // Proof check reports list the team's GitHub accounts and commit counts; reports on their projects go (anyone allowed can run a new one).
-      "DELETE FROM proof_checks WHERE project_id IN (SELECT project_id FROM members WHERE user_id=?)",
-      "DELETE FROM requests WHERE user_id=? AND status='pending'", "DELETE FROM blocks WHERE user_id=? OR blocked_id=?", "DELETE FROM push_subs WHERE user_id=?"]) run(q, ...(q.includes("OR") ? [me.id, me.id] : [me.id]));
-    // Their conversations go too, attachments included.
-    for (const f of all("SELECT file_key FROM messages WHERE (from_id=? OR to_id=?) AND file_key IS NOT NULL", me.id, me.id)) removeFile(f.file_key);
-    run("DELETE FROM messages WHERE from_id=? OR to_id=?", me.id, me.id);
-    // And what they wrote in team chats, photos included.
-    for (const f of all("SELECT file_key FROM team_messages WHERE user_id=? AND file_key IS NOT NULL", me.id)) removeFile(f.file_key);
-    run("DELETE FROM team_messages WHERE user_id=?", me.id);
-    run("DELETE FROM team_reads WHERE user_id=?", me.id);
-    forgetTeamspace(me.id);
-  })();
+    for (const key of eraseAccount(db, me.id).files) removeFile(key);
+  }).immediate();
   await clearSession();
   revalidatePath("/", "layout");
   redirect("/?ok=" + encodeURIComponent("Your account is deleted."));
