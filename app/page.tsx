@@ -84,7 +84,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
     .slice(0, 3);
   const feed = all(
     `SELECT up.*, p.name FROM updates up JOIN projects p ON p.id=up.project_id
-     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid);
+     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? AND up.text<>'' ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid);
 
   const classmates = Number(all("SELECT COUNT(*) n FROM users WHERE college_id=? AND role='student' AND verified=1 AND suspended=0 AND deleted=0", cid)[0]?.n ?? 0);
   return (

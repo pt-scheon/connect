@@ -233,6 +233,11 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ["updates", "actor_id", "INTEGER"],
   ["notifications", "actor_id", "INTEGER"],
   ["team_messages", "actor_id", "INTEGER"],
+  // Whose words an inbox entry quotes (a question, answer, note, post, feedback or evidence title), so it goes with their
+  // account. 0: nobody's. Empty: written before this, when lib/erase.js has to work it out.
+  ["notifications", "author_id", "INTEGER"],
+  // Set when an admin deletes their account, so skills they signed for still count. It gives no powers.
+  ["users", "was_admin", "INTEGER DEFAULT 0"],
 ];
 
 function open() {

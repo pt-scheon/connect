@@ -22,7 +22,7 @@ export function addFeedback(me: Row, kind: string, text: string, page = ""): num
   const id = Number(run("INSERT INTO feedback (user_id, college_id, kind, text, page, created_at) VALUES (?,?,?,?,?,?)",
     me.id, me.college_id ?? null, k, text, cleanPage(page), now()).lastInsertRowid);
   for (const a of all("SELECT id FROM users WHERE super=1 AND deleted=0 AND suspended=0 AND id<>?", me.id))
-    notify(a.id, `New feedback (${kindLabel(k).toLowerCase()}): ${short(text)}`, "/admin/feedback");
+    notify(a.id, `New feedback (${kindLabel(k).toLowerCase()}): ${short(text)}`, "/admin/feedback", 0, { author: me.id });
   return id;
 }
 

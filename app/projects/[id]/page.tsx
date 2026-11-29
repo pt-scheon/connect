@@ -46,7 +46,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   if (p.hidden && !mine && !me.admin && !iWasInvited) notFound();
   if (!mine) noteView(me.id, id); // teaches this person's For you order; private to them
   const comments = all("SELECT c.*, u.name, u.picture, u.id uid FROM comments c JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.created_at, c.id", id);
-  const updates = all("SELECT up.*, u.name uname FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id);
+  const updates = all("SELECT up.*, u.name uname FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? AND up.text<>'' ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id);
   const onTeam = mine?.mstatus === "active";
   const following = !!get("SELECT 1 FROM follows WHERE project_id=? AND user_id=?", id, me.id);
   const followers = get("SELECT COUNT(*) n FROM follows WHERE project_id=?", id).n as number;
@@ -101,7 +101,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   const pskills = all("SELECT skill FROM project_skills WHERE project_id=? ORDER BY rowid", id).map((r) => r.skill as string);
   const ticks = all("SELECT * FROM member_skills WHERE project_id=?", id);
   const reviewerIds = new Set<number>([...reviews.map((r) => r.reviewer_id as number), ...all("SELECT reviewer_id FROM review_log WHERE project_id=?", id).map((r) => r.reviewer_id as number)]);
-  const adminIds = new Set<number>(all("SELECT id FROM users WHERE admin=1 AND college_id=?", me.college_id).map((r) => r.id as number));
+  const adminIds = new Set<number>(all("SELECT id FROM users WHERE (admin=1 OR was_admin=1) AND college_id=?", me.college_id).map((r) => r.id as number));
   const confirmed = shipped ? confirmedSkills(active.map((t) => t.id as number), ticks, reviewerIds, adminIds) : new Map<number, Map<string, number[]>>();
   const myTicks = new Set(ticks.filter((x) => x.by_id === me.id).map((x) => `${x.user_id}:${x.skill}`));
   const legacy = shipped && (p.shipped_at ?? 0) < RULES.cutover;
@@ -511,7 +511,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
           {grant && (
             <div className="card">
               <span className="label">Alumni funding</span>
-              <div className="stat"><b>{inr(grant.amount)}</b><span className="small muted">from <Link href={`/u/${grant.alum_id}`}>{grant.alum_name}</Link>, class of {grant.grad_year}</span></div>
+              <div className="stat"><b>{inr(grant.amount)}</b><span className="small muted">from <Link href={`/u/${grant.alum_id}`}>{grant.alum_name}</Link>{grant.grad_year ? `, class of ${grant.grad_year}` : ""}</span></div>
               {parts.map((x) => (
                 <div key={x.id} className="part-row small">
                   <span>{x.title}</span>
