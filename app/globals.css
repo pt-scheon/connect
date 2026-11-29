@@ -926,4 +926,5 @@ html .btn.danger{border:1.5px dashed var(--bad)}
 .pc-mark.ok,.pc-mark.warn,.pub-cols > div:nth-child(2)::before,.pub-cols > div:nth-child(3)::before{color:var(--bg)}
 /* "(fake)" beside invented test people */
 .fake-tag{font:500 11px/1 var(--body);letter-spacing:0;color:var(--muted);white-space:nowrap}
-
+/* "Load earlier messages" at the top of a chat. */
+.tc-older{align-self:center;margin:4px 0 8px}

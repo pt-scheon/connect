@@ -83,8 +83,7 @@ export function finish(c: Row, status: "ended" | "missed" | "declined" | "failed
   const missed = status === "missed" || (status === "ended" && !c.answered_at);
   run("INSERT INTO messages (from_id, to_id, text, kind, seen, created_at) VALUES (?,?,?,?,?,?)", c.caller_id, c.callee_id, text, "call", missed ? 0 : 1, t);
   if (missed) {
-    const who = get("SELECT name FROM users WHERE id=?", c.caller_id)?.name ?? "Someone";
-    notify(c.callee_id, `Missed ${kind} from ${who}`, `/messages/${c.caller_id}`);
+    notify(c.callee_id, `called you (missed ${kind})`, `/messages/${c.caller_id}`, c.caller_id);
   }
   for (const id of [c.caller_id, c.callee_id]) signal(c.id, id, null, "ended", { status, by });
   // Stops the ringing notification on their devices, and leaves a missed-call one if they never picked up.

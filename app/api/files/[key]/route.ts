@@ -1,21 +1,21 @@
 import { currentUser } from "@/lib/auth";
-import { get } from "@/lib/db";
+import { fileFor } from "@/lib/fileaccess";
 import { read } from "@/lib/files";
 
 export const dynamic = "force-dynamic";
 
-/* A chat attachment. Only the two people in that conversation can open it. */
+/* A chat attachment or a proof file, for the people allowed to see it (lib/fileaccess.ts). The browser keeps a copy
+   but asks again each time it shows it (no-cache with an ETag), so someone who loses access cannot load it again. */
 export async function GET(req: Request, { params }: { params: Promise<{ key: string }> }) {
   const me = await currentUser();
   const key = (await params).key;
-  // Proof files on evidence: the owner, the teammate asked to confirm it, and admins of that college.
-  const ev = me ? get("SELECT file_name, file_type, 'file' kind FROM evidence WHERE file_key=? AND (user_id=? OR teammate_id=? OR (college_id=? AND ?=1))", key, me.id, me.id, me.college_id, me.admin ? 1 : 0) : null;
-  // Team chat photos: only the project's current team.
-  const team = ev ?? (me ? get(`SELECT t.* FROM team_messages t JOIN members m ON m.project_id=t.project_id AND m.user_id=? AND m.status='active'
-    WHERE t.file_key=?`, me.id, key) : null);
-  const m = team ?? (me ? get("SELECT * FROM messages WHERE file_key=? AND (from_id=? OR to_id=?)", key, me.id, me.id) : null);
-  const bytes = m ? read(key) : null;
-  if (!m || !bytes) return new Response("Not found", { status: 404 });
+  const m = fileFor(key, me);
+  if (!m) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+  // A file never changes under its key, so its key is its tag: a check costs a lookup, not the bytes.
+  const etag = `"${key}"`;
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-cache" } });
+  const bytes = read(key);
+  if (!bytes) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   const inline = ["image", "video", "voice"].includes(m.kind) || m.file_type === "application/pdf" || String(m.file_type).startsWith("image/");
   const download = new URL(req.url).searchParams.has("download");
   const name = encodeURIComponent(m.file_name);
@@ -40,7 +40,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
       "Content-Type": m.file_type,
       "Content-Length": String(body.length),
       "Content-Disposition": `${inline && !download ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
-      "Cache-Control": "private, max-age=604800, immutable",
+      "Cache-Control": "private, no-cache",
+      ETag: etag,
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",

@@ -21,13 +21,13 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
   const iBlocked = !!get("SELECT 1 FROM blocks WHERE user_id=? AND blocked_id=?", me.id, id);
   const theyBlocked = !!get("SELECT 1 FROM blocks WHERE user_id=? AND blocked_id=?", id, me.id);
   const r = await loadChat(id, 0);
-  const msgs = "error" in r ? [] : r.messages, seen = "error" in r ? 0 : r.seenUpTo;
+  const msgs = "error" in r ? [] : r.messages, seen = "error" in r ? 0 : r.seenUpTo, older = "error" in r ? false : r.older;
   const reason = iBlocked ? "You blocked this person." : theyBlocked || other.suspended || other.deleted ? "You cannot message this person." : !other.verified ? "They have not verified their college or work email yet." : "";
   return (
     <div className="dm open">
       <ConversationList me={me} active={id} />
       <div className="chat-wrap">
-        <Chat other={other} initial={iBlocked ? [] : msgs} initialSeen={seen} canSend={!reason} reason={reason}
+        <Chat other={other} initial={iBlocked ? [] : msgs} initialOlder={!iBlocked && older} initialSeen={seen} canSend={!reason} reason={reason}
           projects={all(`SELECT DISTINCT p.id, p.name, p.status FROM projects p JOIN members m ON m.project_id=p.id
             WHERE m.user_id=? AND p.college_id=? AND p.hidden=0 AND p.status<>'dropped' ORDER BY p.created_at DESC LIMIT 12`, me.id, me.college_id)}
           callButtons={!reason ? <CallButtons to={id} name={other.name} /> : null} anon={!!me.anon} />

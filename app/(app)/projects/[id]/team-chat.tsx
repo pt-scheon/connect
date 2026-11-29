@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { loadTeamChat, pinTeamMessage, sendTeamMessage, type Pin, type TeamMsg } from "@/app/team-actions";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import { loadOlderTeamChat, loadTeamChat, pinTeamMessage, sendTeamMessage, type Pin, type TeamMsg } from "@/app/team-actions";
 import { prepare } from "@/app/(app)/messages/chat";
 import { Face, PersonLink, RoleTag, type Mate } from "./team-ui";
 
@@ -34,8 +34,18 @@ function upload(project: number, p: { file: File; w?: number; h?: number }, capt
 }
 
 /* The team's group chat: everyone's name with their role tag, photos, pinned messages, and lines when people join or leave. */
-export function TeamChat({ project, team, initial, initialPins }: { project: number; team: Mate[]; initial: TeamMsg[]; initialPins: Pin[] }) {
+/* Adds messages that are not on screen yet, keeping the list in id order. */
+function merge(list: TeamMsg[], more: TeamMsg[]): TeamMsg[] {
+  const have = new Set(list.map((m) => m.id));
+  const fresh = more.filter((m) => !have.has(m.id));
+  if (!fresh.length) return list;
+  return [...list, ...fresh].sort((a, b) => a.id - b.id);
+}
+
+export function TeamChat({ project, team, initial, initialOlder = false, initialPins }: { project: number; team: Mate[]; initial: TeamMsg[]; initialOlder?: boolean; initialPins: Pin[] }) {
   const [msgs, setMsgs] = useState<TeamMsg[]>(initial);
+  const [older, setOlder] = useState(initialOlder);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [pinned, setPinned] = useState<Pin[]>(initialPins);
   const [showPins, setShowPins] = useState(false);
   const [flash, setFlash] = useState(0);
@@ -47,27 +57,56 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
   const [dragging, setDragging] = useState(false);
   const [view, setView] = useState<TeamMsg | null>(null);
   const picker = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null);
-  const end = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null);
+  const end = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null), scroller = useRef<HTMLDivElement>(null);
   const lastRef = useRef(0);
   lastRef.current = msgs.length ? msgs[msgs.length - 1].id : 0;
+  // Whether the view is at the newest message: new ones scroll into view only then, so reading history is not interrupted.
+  const atEnd = useRef(true);
+  // When earlier messages are added on top, the scroll position is moved by their height so the view stays put.
+  const keep = useRef<number | null>(null);
   const pinnedIds = new Set(pinned.map((p) => p.id));
 
-  // New messages and pins every 4 seconds while the tab is open.
+  // New messages and pins every 4 seconds while the tab is open. A tab that fell behind (hidden for a while) keeps
+  // asking for the next page until it has caught up, so no message in between is skipped.
   useEffect(() => {
-    let alive = true;
+    let alive = true, busy = false;
     const tick = async () => {
-      if (document.hidden) return;
-      const r = await loadTeamChat(project, lastRef.current);
-      if (!alive || "error" in r) return;
-      setPinned(r.pins);
-      if (r.messages.length) setMsgs((m) => [...m, ...r.messages.filter((x) => !m.some((y) => y.id === x.id))]);
+      if (document.hidden || busy) return;
+      busy = true;
+      try {
+        for (let i = 0; i < 50; i++) {
+          const r = await loadTeamChat(project, lastRef.current);
+          if (!alive || "error" in r) return;
+          setPinned(r.pins);
+          if (r.messages.length) { lastRef.current = r.messages[r.messages.length - 1].id; setMsgs((m) => merge(m, r.messages)); }
+          if (!r.more) break;
+        }
+      } finally { busy = false; }
     };
     const t = setInterval(tick, 4000);
     document.addEventListener("visibilitychange", tick);
     return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [project]);
 
-  useLayoutEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs.length]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (keep.current != null && el) { el.scrollTop += el.scrollHeight - keep.current; keep.current = null; return; }
+    if (atEnd.current) end.current?.scrollIntoView({ block: "end" });
+  }, [msgs.length]);
+
+  /* Earlier history, a page at a time. Returns the messages it added. */
+  const loadEarlier = async (): Promise<TeamMsg[]> => {
+    if (loadingOlder || !msgs.length) return [];
+    setLoadingOlder(true);
+    try {
+      const r = await loadOlderTeamChat(project, msgs[0].id);
+      if ("error" in r) { setErr(r.error); return []; }
+      keep.current = scroller.current?.scrollHeight ?? null;
+      setOlder(r.older);
+      setMsgs((m) => merge(m, r.messages));
+      return r.messages;
+    } finally { setLoadingOlder(false); }
+  };
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -98,7 +137,7 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
       if (ready.file.size > MAX_PHOTO) { setErr(`${p.file.name} is too big even after shrinking.`); setFiles((x) => x.map((y) => (y.id === p.id ? { ...y, error: "Too big" } : y))); continue; }
       const r = await upload(project, ready, caption, (n) => setFiles((x) => x.map((y) => (y.id === p.id ? { ...y, progress: n } : y))));
       if (r.error || !r.message) { setErr(r.error ?? "Upload failed."); setFiles((x) => x.map((y) => (y.id === p.id ? { ...y, error: r.error } : y))); break; }
-      caption = ""; setText(""); add(r.message); drop(p.id);
+      caption = ""; setText(""); atEnd.current = true; add(r.message); drop(p.id);
     }
     setUploading(false);
     box.current?.focus();
@@ -111,7 +150,7 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
     start(async () => {
       const r = await sendTeamMessage(project, body);
       if ("error" in r) { setErr(r.error); return; }
-      setText(""); add(r.message); box.current?.focus();
+      setText(""); atEnd.current = true; add(r.message); box.current?.focus();
     });
   };
   const pin = (id: number, on: boolean) => start(async () => {
@@ -119,17 +158,71 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
     if ("error" in r) { setErr(r.error); return; }
     setPinned(r.pins);
     const fresh = await loadTeamChat(project, lastRef.current);
-    if (!("error" in fresh) && fresh.messages.length) setMsgs((m) => [...m, ...fresh.messages.filter((x) => !m.some((y) => y.id === x.id))]);
+    if (!("error" in fresh) && fresh.messages.length) setMsgs((m) => merge(m, fresh.messages));
   });
-  const jump = (id: number) => {
+  const jump = async (id: number) => {
     setShowPins(false);
+    // A pinned message further back is fetched page by page until it is on screen.
+    let first = msgs[0]?.id ?? 0, more = older;
+    for (let i = 0; i < 40 && !document.getElementById(`tm-${id}`) && first > id && more; i++) {
+      const r = await loadOlderTeamChat(project, first);
+      if ("error" in r || !r.messages.length) break;
+      first = r.messages[0].id; more = r.older;
+      setOlder(r.older);
+      setMsgs((m) => merge(m, r.messages));
+      await new Promise((ok) => requestAnimationFrame(() => ok(null)));
+    }
     const el = document.getElementById(`tm-${id}`);
-    if (!el) { setErr("That message is further back than this chat has loaded."); return; }
+    if (!el) { setErr("That message could not be found. It may have been deleted."); return; }
+    atEnd.current = false;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     setFlash(id); setTimeout(() => setFlash(0), 1800);
   };
 
-  let prevDay = "";
+  // The list only changes with the messages, pins and the flash, not with every key typed in the box: with a long
+  // history loaded, rebuilding it on each keystroke would make typing lag.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const list = useMemo(() => { let prevDay = ""; return msgs.map((m, i) => {
+            const d = day(m.created_at), showDay = d !== prevDay;
+            prevDay = d;
+            if (m.kind === "system") return <div key={m.id}>{showDay && <div className="chat-day"><span>{d}</span></div>}<div className="team-system"><span>{m.text}</span></div></div>;
+            const prev = msgs[i - 1], next = msgs[i + 1];
+            const sameAs = (o?: TeamMsg) => !!o && o.kind !== "system" && o.from?.id === m.from?.id && day(o.created_at) === d && Math.abs(o.created_at - m.created_at) < 300;
+            const head = !sameAs(prev) || showDay, tail = !sameAs(next);
+            const who = m.from!, isPinned = pinnedIds.has(m.id);
+            const tools = (
+              <button type="button" className={`msg-pin ${isPinned ? "on" : ""}`} onClick={() => pin(m.id, !isPinned)}
+                aria-label={isPinned ? "Unpin this message" : "Pin this message"} title={isPinned ? "Unpin" : "Pin for the team"}>📌</button>
+            );
+            return (
+              <div key={m.id} id={`tm-${m.id}`} className={flash === m.id ? "tm-flash" : undefined}>
+                {showDay && <div className="chat-day"><span>{d}</span></div>}
+                {head && !m.mine && (
+                  <div className="team-who"><PersonLink u={{ id: who.id, name: who.name, picture: who.picture }} /><RoleTag role={who.gone ? "Former member" : who.role} lead={who.lead && !who.gone} /></div>
+                )}
+                <div className={`bubble-row ${m.mine ? "mine" : ""} ${tail ? "tail" : ""}`}>
+                  {!m.mine && (tail ? <Link href={`/u/${who.id}`} aria-label={`Open ${who.name}'s profile`}><Face u={who} size={28} /></Link> : <span style={{ width: 28, flex: "none" }} />)}
+                  {m.mine && tools}
+                  {m.file ? (
+                    <div className="photo-msg">
+                      <button type="button" className="photo" onClick={() => setView(m)} aria-label={`Open photo from ${who.name}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/files/${m.file.key}`} alt={m.text || `Photo from ${who.name}`} loading="lazy"
+                          onLoad={() => { if (i >= msgs.length - 3 && atEnd.current) end.current?.scrollIntoView({ block: "end" }); }}
+                          width={m.file.w ?? undefined} height={m.file.h ?? undefined}
+                          style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
+                      </button>
+                      {m.text && <div className="bubble caption">{m.text}</div>}
+                      <span className="bubble-time">{isPinned && "📌 "}{time(m.created_at)}</span>
+                    </div>
+                  ) : (
+                    <div className="bubble" title={new Date(m.created_at * 1000).toLocaleString("en-IN")}>{m.text}<span className="bubble-time">{isPinned && "📌 "}{time(m.created_at)}</span></div>
+                  )}
+                  {!m.mine && tools}
+                </div>
+              </div>
+            );
+          }); }, [msgs, pinned, flash]);
   return (
     <section className={`chat team-chat ${dragging ? "dragging" : ""}`} aria-label="Team chat"
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
@@ -154,7 +247,7 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
             <ul className="pin-list">
               {pinned.map((p) => (
                 <li key={p.id}>
-                  <button type="button" className="pin-go" onClick={() => jump(p.id)}>
+                  <button type="button" className="pin-go" onClick={() => void jump(p.id)}>
                     <span className="ellipsis"><b>{p.from}</b> {p.text}</span>
                     <span className="small muted">Pinned by {p.by.split(" ")[0]}</span>
                   </button>
@@ -166,54 +259,20 @@ export function TeamChat({ project, team, initial, initialPins }: { project: num
         </div>
       )}
 
-      <div className="chat-scroll" aria-live="polite">
+      <div className="chat-scroll" aria-live="polite" ref={scroller}
+        onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        {older && msgs.length > 0 && (
+          <button type="button" className="btn sm ghost tc-older" onClick={() => void loadEarlier()} disabled={loadingOlder}>
+            {loadingOlder ? "Loading…" : "Load earlier messages"}
+          </button>
+        )}
         {msgs.length === 0 && (
           <div className="chat-empty">
             <b>Say hello to your team</b>
             <span className="small muted">Only the people on this project can read this chat. Plan the next milestone, share screenshots, ask for help. Pin what everyone needs to see.</span>
           </div>
         )}
-        {msgs.map((m, i) => {
-          const d = day(m.created_at), showDay = d !== prevDay;
-          prevDay = d;
-          if (m.kind === "system") return <div key={m.id}>{showDay && <div className="chat-day"><span>{d}</span></div>}<div className="team-system"><span>{m.text}</span></div></div>;
-          const prev = msgs[i - 1], next = msgs[i + 1];
-          const sameAs = (o?: TeamMsg) => !!o && o.kind !== "system" && o.from?.id === m.from?.id && day(o.created_at) === d && Math.abs(o.created_at - m.created_at) < 300;
-          const head = !sameAs(prev) || showDay, tail = !sameAs(next);
-          const who = m.from!, isPinned = pinnedIds.has(m.id);
-          const tools = (
-            <button type="button" className={`msg-pin ${isPinned ? "on" : ""}`} onClick={() => pin(m.id, !isPinned)}
-              aria-label={isPinned ? "Unpin this message" : "Pin this message"} title={isPinned ? "Unpin" : "Pin for the team"}>📌</button>
-          );
-          return (
-            <div key={m.id} id={`tm-${m.id}`} className={flash === m.id ? "tm-flash" : undefined}>
-              {showDay && <div className="chat-day"><span>{d}</span></div>}
-              {head && !m.mine && (
-                <div className="team-who"><PersonLink u={{ id: who.id, name: who.name, picture: who.picture }} /><RoleTag role={who.gone ? "Former member" : who.role} lead={who.lead && !who.gone} /></div>
-              )}
-              <div className={`bubble-row ${m.mine ? "mine" : ""} ${tail ? "tail" : ""}`}>
-                {!m.mine && (tail ? <Link href={`/u/${who.id}`} aria-label={`Open ${who.name}'s profile`}><Face u={who} size={28} /></Link> : <span style={{ width: 28, flex: "none" }} />)}
-                {m.mine && tools}
-                {m.file ? (
-                  <div className="photo-msg">
-                    <button type="button" className="photo" onClick={() => setView(m)} aria-label={`Open photo from ${who.name}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={`/api/files/${m.file.key}`} alt={m.text || `Photo from ${who.name}`} loading="lazy"
-                        onLoad={() => { if (i >= msgs.length - 3) end.current?.scrollIntoView({ block: "end" }); }}
-                        width={m.file.w ?? undefined} height={m.file.h ?? undefined}
-                        style={m.file.w && m.file.h ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : undefined} />
-                    </button>
-                    {m.text && <div className="bubble caption">{m.text}</div>}
-                    <span className="bubble-time">{isPinned && "📌 "}{time(m.created_at)}</span>
-                  </div>
-                ) : (
-                  <div className="bubble" title={new Date(m.created_at * 1000).toLocaleString("en-IN")}>{m.text}<span className="bubble-time">{isPinned && "📌 "}{time(m.created_at)}</span></div>
-                )}
-                {!m.mine && tools}
-              </div>
-            </div>
-          );
-        })}
+        {list}
         <div ref={end} />
       </div>
 

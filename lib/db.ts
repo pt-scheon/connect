@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { FAKE, sampleSql } from "./sample";
 import { baseDomain, domainOf, guessName, matchCollege, slugify } from "./domains";
+import { backfillActors } from "./backfill";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -143,6 +144,15 @@ CREATE TABLE IF NOT EXISTS team_signals (
   type TEXT NOT NULL, payload TEXT, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS team_signals_to ON team_signals (to_id, to_device, id);
+-- A task's history: one row per field a teammate changed, with the task's version after the change. It shows who did
+-- what, and lets two edits of different fields both land while two edits of the same field are a conflict.
+CREATE TABLE IF NOT EXISTS team_task_events (
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, project_id INTEGER NOT NULL, user_id INTEGER, version INTEGER NOT NULL,
+  field TEXT NOT NULL, old TEXT, new TEXT, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_task_events_task ON team_task_events (task_id, version);
+-- One-time upgrades that have already run on this database (lib/backfill.ts).
+CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS comments_project ON comments (project_id);
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, seen);
 CREATE INDEX IF NOT EXISTS updates_project ON updates (project_id);
@@ -227,6 +237,19 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   // When someone left a project or was voted gone, for the credit history on profiles.
   ["members", "left_at", "INTEGER"],
   ["projects", "invited_at", "INTEGER"], // when reviewers were picked; empty for projects sent for review under the old rule
+  // Lines about a person keep the person's id and the rest of the line, never their name (lib/actors.ts), so an alias
+  // or "Deleted user" shows instead of an old name. updates already has user_id for the person.
+  ["team_messages", "actor_id", "INTEGER"],
+  ["team_messages", "body", "TEXT"],
+  ["notifications", "actor_id", "INTEGER"],
+  ["notifications", "body", "TEXT"],
+  ["updates", "body", "TEXT"],
+  // Tasks: a version that rises with every change (edits made from an older one are checked), and a 30-day trash.
+  ["team_tasks", "version", "INTEGER NOT NULL DEFAULT 1"],
+  ["team_tasks", "deleted_at", "INTEGER"],
+  ["team_tasks", "deleted_by", "INTEGER"],
+  // Who has saved a note page, as ",3,7,": an export includes a page's words only when the person was its only writer.
+  ["team_notes", "editors", "TEXT"],
 ];
 
 const file = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "connect.db");
@@ -261,6 +284,7 @@ function migrate(d: Database.Database) {
   assignColleges(d);
   ensureHomeCollege(d);
   markFakePeople(d);
+  backfillActors(d);
 }
 
 /* Invented people carry "(fake)" in the name itself, so every page, message, preview and export shows it. The triggers

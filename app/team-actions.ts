@@ -1,42 +1,52 @@
 "use server";
 
-import { all, get, run, now, type Row } from "@/lib/db";
+import { run, now, type Row } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
-import { isMember } from "@/lib/college";
 import { allow } from "@/lib/notify";
 import { push } from "@/lib/push";
-import { markTeamRead, onTeam, teamMessages, type TeamMsg } from "@/lib/teamchat";
+import { markTeamRead, teamAccess, teamMessages, teamPage, teamRecipients, type TeamMsg } from "@/lib/teamchat";
 import {
-  callStatus, noteCreate, noteGet, noteImportant, noteList, noteSave, noteTrash, pins, setPin, taskAdd, taskDelete, taskList, taskUpdate, trashList,
-  type Note, type NoteHead, type Pin, type Task,
+  callStatus, noteCreate, noteGet, noteImportant, noteList, noteSave, noteTrash, pins, setPin, taskAdd, taskDelete, taskEdit, taskList, taskRestore, taskTrash, trashList,
+  TASK_EDITS, type Note, type NoteHead, type Pin, type Task, type TrashedTask,
 } from "@/lib/teamspace";
 export type { TeamMsg } from "@/lib/teamchat";
-export type { Note, NoteHead, Pin, Task } from "@/lib/teamspace";
+export type { Note, NoteHead, Pin, Task, TrashedTask } from "@/lib/teamspace";
 
-/* Everything in a project's team space: only the project's current team, at the same college. */
+/* Everything in a project's team space: only the project's current team, at the same college (lib/teamchat.ts teamAccess). */
 async function teammate(projectId: number): Promise<{ me: Row; p: Row } | null> {
-  const me = await currentUser();
-  if (!me?.onboarded || !isMember(me)) return null;
-  const p = get("SELECT id, name FROM projects WHERE id=? AND college_id=?", Math.trunc(Number(projectId)) || 0, me.college_id);
-  return p && onTeam(p.id, me.id) ? { me, p } : null;
+  return teamAccess(await currentUser(), projectId);
 }
 const NO = { error: "Only the team can use this." };
 const n = (v: unknown) => Math.trunc(Number(v)) || 0;
 
 /* Lets the rest of the team know, on devices where they turned alerts on and Connect is not open. */
 function tellTeam(p: Row, me: Row, text: string, url: string, urgent = false) {
-  for (const r of all("SELECT user_id FROM members WHERE project_id=? AND status='active' AND user_id<>?", p.id, me.id))
-    void push(r.user_id, { type: "team", project: p.id, title: p.name, text: text.length > 140 ? text.slice(0, 137) + "..." : text, url }, { ttl: urgent ? 120 : 3600, urgent });
+  for (const id of teamRecipients(p.id, me.id))
+    void push(id, { type: "team", project: p.id, title: p.name, text: text.length > 140 ? text.slice(0, 137) + "..." : text, url }, { ttl: urgent ? 120 : 3600, urgent });
 }
 
 /* ---------- chat ---------- */
-/* New messages after `after` plus the pinned ones, and marks the chat read. The chat calls this every few seconds. */
-export async function loadTeamChat(projectId: number, after: number): Promise<{ messages: TeamMsg[]; pins: Pin[] } | { error: string }> {
+/* The messages right after `after` (a page at most, with `more` when another follows), plus the pinned ones, and marks
+   the chat read up to the last one sent back. With `after` 0: the newest page, and `older` when there is history before it.
+   The chat calls this every few seconds and keeps asking while `more` is set, so a tab that fell behind skips nothing. */
+export async function loadTeamChat(projectId: number, after: number): Promise<{ messages: TeamMsg[]; more: boolean; older: boolean; pins: Pin[] } | { error: string }> {
   const t = await teammate(projectId);
   if (!t) return NO;
-  const messages = teamMessages(t.p.id, t.me.id, Math.max(0, n(after)));
-  if (messages.length || !after) markTeamRead(t.p.id, t.me.id);
-  return { messages, pins: pins(t.p.id) };
+  const from = Math.max(0, n(after));
+  const page = from ? teamPage(t.p.id, t.me.id, { after: from, limit: 200 }) : teamPage(t.p.id, t.me.id, { limit: 100 });
+  const last = page.messages.at(-1)?.id;
+  if (!from) markTeamRead(t.p.id, t.me.id);
+  else if (last) markTeamRead(t.p.id, t.me.id, last);
+  return { ...page, pins: pins(t.p.id) };
+}
+
+/* Earlier history: the page just before `before`. */
+export async function loadOlderTeamChat(projectId: number, before: number): Promise<{ messages: TeamMsg[]; older: boolean } | { error: string }> {
+  const t = await teammate(projectId);
+  if (!t) return NO;
+  if (!allow(`team-older:${t.me.id}`, 120, 60)) return { error: "Slow down a little." };
+  const page = teamPage(t.p.id, t.me.id, { before: Math.max(1, n(before)), limit: 100 });
+  return { messages: page.messages, older: page.older };
 }
 
 export async function sendTeamMessage(projectId: number, text: string): Promise<{ message: TeamMsg } | { error: string }> {
@@ -106,18 +116,34 @@ export async function addTask(projectId: number, title: string, status: string):
   const r = taskAdd(t.p.id, t.me.id, title, status);
   return typeof r === "number" ? { tasks: taskList(t.p.id) } : r;
 }
-export async function editTask(projectId: number, id: number, patch: { title?: string; status?: string; assignee?: number | null; due?: string | null; before?: number | null }):
-  Promise<{ tasks: Task[] } | { error: string }> {
+/* `base` is the task's version on the person's screen. If a teammate changed the same thing since, nothing is saved
+   and `conflict` holds the task as it is now, so the screen can show both and let them choose. */
+export async function editTask(projectId: number, id: number, patch: { title?: string; status?: string; assignee?: number | null; due?: string | null; before?: number | null }, base?: number):
+  Promise<{ tasks: Task[] } | { error: string } | { conflict: Task; tasks: Task[] }> {
   const t = await teammate(projectId);
   if (!t) return NO;
-  const why = taskUpdate(t.p.id, n(id), patch ?? {});
-  return why ? { error: why } : { tasks: taskList(t.p.id) };
+  const r = taskEdit(t.p.id, n(id), t.me.id, patch ?? {}, base == null ? undefined : n(base));
+  if ("error" in r) return r;
+  return "conflict" in r ? { conflict: r.conflict, tasks: taskList(t.p.id) } : { tasks: taskList(t.p.id) };
 }
-export async function removeTask(projectId: number, id: number): Promise<{ tasks: Task[] } | { error: string }> {
+/* Deleting moves a task to the trash for 30 days; `deleted` lets the screen offer Undo. */
+export async function removeTask(projectId: number, id: number): Promise<{ tasks: Task[]; deleted: number | null } | { error: string }> {
   const t = await teammate(projectId);
   if (!t) return NO;
-  taskDelete(t.p.id, n(id));
+  if (!allow(`task-edit:${t.me.id}`, TASK_EDITS.max, TASK_EDITS.seconds)) return { error: "You are changing tasks very fast. Wait a minute." };
+  const ok = taskDelete(t.p.id, n(id), t.me.id);
+  return { tasks: taskList(t.p.id), deleted: ok ? n(id) : null };
+}
+export async function restoreTask(projectId: number, id: number): Promise<{ tasks: Task[] } | { error: string }> {
+  const t = await teammate(projectId);
+  if (!t) return NO;
+  if (!allow(`task-edit:${t.me.id}`, TASK_EDITS.max, TASK_EDITS.seconds)) return { error: "You are changing tasks very fast. Wait a minute." };
+  if (!taskRestore(t.p.id, n(id), t.me.id)) return { error: "That task is no longer in the trash." };
   return { tasks: taskList(t.p.id) };
+}
+export async function teamTaskTrash(projectId: number): Promise<{ trash: TrashedTask[] } | { error: string }> {
+  const t = await teammate(projectId);
+  return t ? { trash: taskTrash(t.p.id) } : NO;
 }
 
 /* ---------- calls ---------- */

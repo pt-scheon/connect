@@ -25,6 +25,7 @@
 @keyframes ts-pulse{70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
 .ts-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;position:relative}
 .ts-body>.chat{flex:1}
+.ts-gone{align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center}
 @media (max-width:40rem){
   .team-space{height:calc(100dvh - 150px);border-radius:16px}
   body:has(.bottom-nav) .team-space{height:calc(100dvh - 150px - 64px - env(safe-area-inset-bottom));min-height:380px}
@@ -187,6 +188,12 @@ a.roster-chip:hover{text-decoration:none;background:var(--pill)}
 .board-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
 .board-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}
 .board-bar .filters button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.board-trash{margin-left:auto}
+.board-notes{padding:0 14px}
+.board-notes:empty{display:none}
+.board-note{display:block;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:var(--sunk);font-size:.88rem}
+.board-note.warn{background:color-mix(in srgb,var(--orange) 16%,var(--surface))}
+.board-trash-list{display:flex;flex-direction:column;gap:6px;margin:0 14px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .board{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(240px,1fr));gap:12px;padding:0 14px 14px;overflow-x:auto;align-items:start}
 .board-col{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:14px;background:var(--sunk);min-height:120px;max-height:100%;overflow-y:auto}
 .board-col.over{box-shadow:inset 0 0 0 2px var(--accent)}

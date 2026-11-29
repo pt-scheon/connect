@@ -3,14 +3,14 @@ import { notFound } from "next/navigation";
 import { all, get, now } from "@/lib/db";
 import { currentUser, requireMember, standings, skillScores } from "@/lib/auth";
 import { EMPTY, RULES, projectShares } from "@/lib/credit";
-import { timeAgo } from "@/lib/notify";
+import { timeAgo, updateLines } from "@/lib/notify";
 import { needsFor, rank, type Person } from "@/lib/relevance";
 import { confirmedSkills, label as skillLabel } from "@/lib/skills";
 import { skillsOf } from "@/app/ui";
 import * as A from "@/app/actions";
 import { JoinAsk, SplitForm } from "@/app/client";
 import { ProofCheck } from "./proof-check";
-import { unreadTeam } from "@/lib/teamchat";
+import { teamPage, unreadTeam } from "@/lib/teamchat";
 import { callStatus } from "@/lib/teamspace";
 import { imageAiOn } from "@/lib/aiimage";
 import { aiProjectImage } from "@/app/identity-actions";
@@ -45,7 +45,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   if (p.hidden && !mine && !me.admin && !iWasInvited) notFound();
   if (!mine) noteView(me.id, id); // teaches this person's For you order; private to them
   const comments = all("SELECT c.*, u.name, u.picture, u.id uid FROM comments c JOIN users u ON u.id=c.user_id WHERE c.project_id=? ORDER BY c.created_at, c.id", id);
-  const updates = all("SELECT up.*, u.name uname FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id);
+  const updates = updateLines(all("SELECT up.*, u.name uname, u.deleted udeleted FROM updates up LEFT JOIN users u ON u.id=up.user_id WHERE up.project_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 30", id));
   const onTeam = mine?.mstatus === "active";
   const following = !!get("SELECT 1 FROM follows WHERE project_id=? AND user_id=?", id, me.id);
   const followers = get("SELECT COUNT(*) n FROM follows WHERE project_id=?", id).n as number;
@@ -217,7 +217,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
 
           {onTeam && (() => {
             const fresh = unreadTeam(id, me.id);
-            const lastMsg = get("SELECT t.text, t.kind, u.name FROM team_messages t LEFT JOIN users u ON u.id=t.user_id WHERE t.project_id=? ORDER BY t.id DESC LIMIT 1", id);
+            const lastMsg = teamPage(id, me.id, { limit: 1 }).messages[0];
             const openTasks = get("SELECT COUNT(*) n FROM team_tasks WHERE project_id=? AND status<>'done'", id)?.n ?? 0;
             const pages = get("SELECT COUNT(*) n FROM team_notes WHERE project_id=? AND deleted_at IS NULL", id)?.n ?? 0;
             const starred = all("SELECT id, title, icon FROM team_notes WHERE project_id=? AND deleted_at IS NULL AND important=1 ORDER BY updated_at DESC LIMIT 3", id);
@@ -228,7 +228,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
                   <span className="row nowrap"><h2>Team space</h2>{live && <span className="pill ok">● Call on now</span>}</span>
                   <Link className="btn sm" href={`/projects/${id}/chat`}>{live ? "Join" : "Open"}</Link>
                 </span>
-                <span className="small muted ellipsis">{lastMsg ? (lastMsg.kind === "system" ? lastMsg.text : `${lastMsg.name ?? "Someone"}: ${lastMsg.kind === "image" ? (lastMsg.text || "Photo") : lastMsg.text}`)
+                <span className="small muted ellipsis">{lastMsg ? (lastMsg.kind === "system" ? lastMsg.text : `${lastMsg.from?.name ?? "Someone"}: ${lastMsg.kind === "image" ? (lastMsg.text || "Photo") : lastMsg.text}`)
                   : "Only the team can see it: a group chat with everyone's role, team calls, pinned messages, notes and a task board."}</span>
                 <span className="row team-space-links">
                   <Link href={`/projects/${id}/chat`}>Chat{fresh > 0 && <span className="pill info">{fresh} new</span>}</Link>

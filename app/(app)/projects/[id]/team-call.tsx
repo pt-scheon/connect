@@ -129,6 +129,7 @@ export function TeamCall({ project, me, team, video, anon = false, onClose }: { 
 
     const onSignal = async (d: Signal) => {
       if (d.type === "ended") return finish("The call ended.");
+      if (d.type === "removed") return finish("You are no longer on this team, so you left its call.");
       if (d.type === "gone" || d.type === "replaced") return finish("You joined this call from another tab or device.");
       const from = d.from!;
       if (d.type === "joined") { upsert({ ...(d.payload as PeerInfo), state: "connecting" }); return; }

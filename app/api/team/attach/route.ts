@@ -1,10 +1,10 @@
 import { currentUser, baseUrl } from "@/lib/auth";
-import { all, get, run, now } from "@/lib/db";
+import { get, run, now } from "@/lib/db";
 import { push } from "@/lib/push";
 import { isMember } from "@/lib/college";
 import { allow } from "@/lib/notify";
 import { LIMITS, cleanName, save, sizeText, sniff } from "@/lib/files";
-import { markTeamRead, onTeam, teamMessages } from "@/lib/teamchat";
+import { markTeamRead, teamAccess, teamMessages, teamRecipients } from "@/lib/teamchat";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +22,8 @@ export async function POST(req: Request) {
   if (!me?.onboarded || !isMember(me)) return no("Sign in first.", 401);
   let fd: FormData;
   try { fd = await req.formData(); } catch { return no("Could not read the upload."); }
-  const p = get("SELECT id FROM projects WHERE id=? AND college_id=?", Math.trunc(Number(fd.get("project"))) || 0, me.college_id);
-  if (!p || !onTeam(p.id, me.id)) return no("Only the team can send photos here.", 403);
+  const p = teamAccess(me, fd.get("project"))?.p;
+  if (!p) return no("Only the team can send photos here.", 403);
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return no("Pick a photo.");
   if (file.size > LIMITS.imageBytes) return no(`Photos can be up to ${sizeText(LIMITS.imageBytes)}.`, 413);
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
      VALUES (?,?,?,'image',?,?,?,?,?,?,?)`,
     p.id, me.id, caption, key, cleanName(file.name, t.ext), t.mime, bytes.length, dim("w"), dim("h"), now()).lastInsertRowid);
   markTeamRead(p.id, me.id);
-  for (const r of all("SELECT user_id FROM members WHERE project_id=? AND status='active' AND user_id<>?", p.id, me.id))
-    void push(r.user_id, { type: "team", project: p.id, title: String(get("SELECT name FROM projects WHERE id=?", p.id)?.name ?? "Team chat"), text: `${me.name} sent a photo${caption ? `: ${caption.slice(0, 100)}` : ""}`, url: `/projects/${p.id}/chat` });
+  for (const to of teamRecipients(p.id, me.id))
+    void push(to, { type: "team", project: p.id, title: String(get("SELECT name FROM projects WHERE id=?", p.id)?.name ?? "Team chat"), text: `${me.name} sent a photo${caption ? `: ${caption.slice(0, 100)}` : ""}`, url: `/projects/${p.id}/chat` });
   return Response.json({ message: teamMessages(p.id, me.id, id - 1, 1)[0] });
 }

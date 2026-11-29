@@ -2,7 +2,7 @@ import { all, get, now, type Row } from "./db";
 import { standings, skillScores } from "./auth";
 import { EMPTY } from "./credit";
 import { ties, pathTo } from "./graph";
-import { timeAgo } from "./notify";
+import { timeAgo, updateLines } from "./notify";
 import { needsFor, fitsMe, type Need } from "./relevance";
 import { rankBoard, viewerSignals, type FeedProject } from "./feed";
 import { canon, label } from "./skills";
@@ -93,9 +93,9 @@ export function collegeWork(me: Row, college: Row) {
     .map((u) => ({ id: u.id as number, name: u.name as string, picture: (u.picture ?? null) as string | null, path: pathTo(T, me.id, u.id, names) }))
     .filter((x) => !x.path.startsWith("No one"))
     .slice(0, 3);
-  const updates = all(
-    `SELECT up.*, p.name FROM updates up JOIN projects p ON p.id=up.project_id
-     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid);
+  const updates = updateLines(all(
+    `SELECT up.*, p.name, u.name uname, u.deleted udeleted FROM updates up JOIN projects p ON p.id=up.project_id LEFT JOIN users u ON u.id=up.user_id
+     WHERE p.hidden=0 AND p.status<>'dropped' AND p.college_id=? ORDER BY up.created_at DESC, up.id DESC LIMIT 8`, cid));
   const classmates = Number(get("SELECT COUNT(*) n FROM users WHERE college_id=? AND role='student' AND verified=1 AND suspended=0 AND deleted=0", cid)?.n ?? 0);
   return { items, forYou, canReview, near, updates, classmates, standing: mine };
 }
