@@ -28,7 +28,7 @@ export function setPin(projectId: number, messageId: number, by: { id: number; n
   const pinned = !!get("SELECT 1 FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId);
   if (on === pinned) return null;
   if (!on) { run("DELETE FROM team_pins WHERE project_id=? AND message_id=?", projectId, messageId); return null; }
-  if ((get("SELECT COUNT(*) n FROM team_pins WHERE project_id=?", projectId)?.n ?? 0) >= MAX_PINS) return `Up to ${MAX_PINS} pinned messages. Unpin one first.`;
+  if ((get("SELECT COUNT(*) n FROM team_pins WHERE project_id=? AND message_id>0", projectId)?.n ?? 0) >= MAX_PINS) return `Up to ${MAX_PINS} pinned messages. Unpin one first.`;
   run("INSERT INTO team_pins (project_id, message_id, by_id, created_at) VALUES (?,?,?,?)", projectId, messageId, by.id, now());
   systemLine(projectId, `${NAME} pinned a message`, by.id);
   return null;
@@ -296,12 +296,4 @@ export function callStatus(projectId: number): { id: number; video: boolean; sin
   return { id: c.id, video: !!c.video, since: c.created_at, people: people.filter((p) => !seen.has(p.user) && seen.add(p.user)).map((p) => ({ id: p.user, name: p.name, picture: p.picture })) };
 }
 
-/* ---------- when someone deletes their account ---------- */
-/* Notes and tasks belong to the team, so they stay ("Deleted user" as their author); the person's calls go, and
-   their tasks are left unassigned. */
-export function forgetTeamspace(userId: number) {
-  run("DELETE FROM team_call_people WHERE user_id=?", userId);
-  run("DELETE FROM team_signals WHERE to_id=? OR from_id=?", userId, userId);
-  run("UPDATE team_tasks SET assignee_id=NULL WHERE assignee_id=?", userId);
-}
 export const pinPreview = (p: Pin) => `${p.from}: ${short(p.text || "Photo")}`;

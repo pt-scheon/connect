@@ -2,9 +2,11 @@ import { all, get, run, now } from "./db";
 import { emailNote } from "./mail";
 import { lineText } from "./identity";
 
-/* An entry in someone's inbox. One that names a person has NAME (lib/identity.ts) for the name and their id as `actor`. */
-export function notify(userId: number, text: string, href: string, actor = 0) {
-  run("INSERT INTO notifications (user_id, text, href, created_at, actor_id) VALUES (?,?,?,?,?)", userId, text, href, now(), actor);
+/* An entry in someone's inbox. One that names a person has NAME (lib/identity.ts) for the name and their id as `actor`.
+   One that quotes what a person typed has their id as `author`, so it goes with their account. */
+export function notify(userId: number, text: string, href: string, actor = 0, { author = 0 }: { author?: number } = {}) {
+  if (get("SELECT 1 FROM users WHERE id=? AND deleted=1", userId)) return; // a deleted account's inbox stays empty
+  run("INSERT INTO notifications (user_id, text, href, created_at, actor_id, author_id) VALUES (?,?,?,?,?,?)", userId, text, href, now(), actor, author);
   // An email cannot be changed later, so it gets the name they go by as it is sent.
   emailNote(userId, lineText({ text, actor_id: actor }), href);
 }
@@ -12,12 +14,12 @@ export function notify(userId: number, text: string, href: string, actor = 0) {
 /* A line on a project's timeline. kind "event" is written by the app, "post" by a teammate. `actor` as in notify. */
 export function logUpdate(projectId: number, userId: number | null, text: string, kind: "event" | "post" = "event", actor = 0) {
   run("INSERT INTO updates (project_id, user_id, kind, text, created_at, actor_id) VALUES (?,?,?,?,?,?)", projectId, userId, kind, text, now(), actor);
-  if (kind === "post" || FOLLOWED.test(text)) tellFollowers(projectId, userId, text);
+  if (kind === "post" || FOLLOWED.test(text)) tellFollowers(projectId, userId, text, kind === "post" ? userId ?? 0 : 0);
 }
 
 /* The moments worth telling followers about; renames, joins and reviewer notes stay on the timeline only. */
 const FOLLOWED = /^(Milestone done|Sent for review|Shipped|Dropped|Reviewers sent it back)/;
-function tellFollowers(projectId: number, actor: number | null, text: string) {
+function tellFollowers(projectId: number, actor: number | null, text: string, author: number) {
   const p = get("SELECT name FROM projects WHERE id=? AND hidden=0", projectId);
   if (!p) return;
   const short = text.length > 90 ? text.slice(0, 87) + "..." : text;
@@ -25,7 +27,7 @@ function tellFollowers(projectId: number, actor: number | null, text: string) {
   for (const f of all(
     "SELECT f.user_id FROM follows f JOIN users u ON u.id=f.user_id WHERE f.project_id=? AND u.deleted=0 AND u.suspended=0 AND u.follow_notes=1 AND f.user_id NOT IN (SELECT user_id FROM members WHERE project_id=? AND status='active')",
     projectId, projectId))
-    if (f.user_id !== actor) notify(f.user_id, `${p.name}: ${short}`, `/projects/${projectId}`);
+    if (f.user_id !== actor) notify(f.user_id, `${p.name}: ${short}`, `/projects/${projectId}`, 0, { author });
 }
 
 /* Simple per-person rate limit, kept in memory. Good for one server; swap for Redis if you run several. */

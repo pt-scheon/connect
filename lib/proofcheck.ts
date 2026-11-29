@@ -2,6 +2,7 @@ import { ThinkingLevel } from "@google/genai";
 import { all, get, run, now, type Row } from "./db";
 import { askGemini } from "./gemini";
 import { githubLogin, isBot, parseRepo, readRepo, type RepoFacts } from "./github";
+import { realName } from "./identity";
 import { liveUrl, readSite, readVideo, type SiteFacts } from "./live";
 
 /* The AI proof check: is this project real?
@@ -9,12 +10,19 @@ import { liveUrl, readSite, readVideo, type SiteFacts } from "./live";
    the README), its live site and its demo video titles. It runs automatic checks on that, then Gemini compares each
    claim the team made (the pitch, the milestones, each member's "what I did") with the evidence.
    It never gives a verdict and never changes credit: people still review. People are sent to Gemini only as
-   "Member 1", "Member 2"…, never by name or email. */
+   "Member 1", "Committer 1"…, never by name or email.
+   While anyone who is or was on the project is anonymous or has deleted their account, the report names no person, repo,
+   site or video and splits no commits by person, and Gemini is sent nothing: beside a public repo, any of those can show
+   which account is theirs, or bring back who was deleted (Connect no longer knows which committer that is).
+   Whether a hidden name, email or GitHub matched is for reviewers and admins only: a teammate who saw that could find
+   out who is anonymous by committing under guessed names and running the check. */
 
 export type Status = "ok" | "warn" | "bad" | "unknown";
-export type Check = { status: Status; text: string };
+/* forTeam: what the team reads instead, when the check rests on what an anonymous teammate keeps hidden. */
+export type Check = { status: Status; text: string; forTeam?: { status: Status; text: string } };
 export type Match = "GitHub profile" | "email" | "name";
-export type MemberFacts = { slot: number; userId: number; role: string; did: string; login: string | null; commits: number; share: number; lastAt: number | null; matchedBy: Match | null };
+/* login: whether they have a GitHub on their profile. The account itself is never kept. */
+export type MemberFacts = { slot: number; userId: number; role: string; did: string; login: boolean; commits: number; share: number; lastAt: number | null; matchedBy: Match | null };
 export type Outsider = { who: string; commits: number; share: number };
 export type Claim = { claim: string; evidence: string; status: "supported" | "contradicted" | "unclear" };
 export type AiPart = { summary: string; claims: Claim[]; questions: string[] };
@@ -35,6 +43,8 @@ export type Report = {
   checks: Check[];
   ai?: AiPart;
   aiError?: string;
+  /* Written while someone on the project was anonymous or deleted: it names nobody, so it can be shown whoever is now. */
+  anonymous?: boolean;
 };
 
 export type Deps = { readRepo: typeof readRepo; readSite: typeof readSite; readVideo: typeof readVideo; ask: typeof askGemini };
@@ -44,7 +54,16 @@ const date = (t: number) => new Date(t * 1000).toLocaleDateString("en-IN", { day
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const norm = (s: string | null | undefined) => String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim();
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+const committer = (i: number) => `Committer ${i + 1}`;
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+const NO_AI = "Someone on this project was anonymous or has deleted their account, and a README or commit message sent to Gemini could name them.";
+const UNOPENED = "a link Connect will not open";
+
+/* Whether anyone who is or was on the project is anonymous or has deleted their account. Leaving keeps the members row. */
+const mustNameNobody = (projectId: number) => !!get(
+  `SELECT 1 FROM members m JOIN users u ON u.id=m.user_id
+   WHERE m.project_id=? AND (u.anon=1 OR u.deleted=1)`, projectId);
 
 /* Links Connect cannot usefully read: they need a sign-in or build themselves in the browser. */
 const UNREADABLE: [RegExp, string][] = [
@@ -72,17 +91,19 @@ export function sources(links: { label?: string; url: string }[], liveLink?: str
       unread.push("a GitHub page that is not a repo");
     } else if (liveUrl(url)) {
       if (sites.length < 2) sites.push(url);
-    } else unread.push(`a link Connect will not open (${h})`);
+    } else unread.push(`${UNOPENED} (${h})`);
   }
   return { repos, sites, videos, unread: [...new Set(unread)] };
 }
 
-export type TeamMember = { userId: number; name: string; emails: string[]; login: string | null; role: string; did: string };
+/* realName: only while they are anonymous. */
+export type TeamMember = { userId: number; name: string; realName?: string; emails: string[]; login: string | null; role: string; did: string };
 
 /* Whose commits are whose. A commit counts for a teammate when its GitHub account is the one on their profile, or its
-   email is one of theirs, or (weakest) its author name is their name. Everything else is someone outside the team. */
+   email is one of theirs, or (weakest) its author name is their name (while anonymous, their alias or their real name).
+   Everything else is someone outside the team. */
 export function matchTeam(team: TeamMember[], repos: RepoFacts[]) {
-  const members: MemberFacts[] = team.map((m, i) => ({ slot: i + 1, userId: m.userId, role: m.role, did: m.did, login: m.login, commits: 0, share: 0, lastAt: null, matchedBy: null }));
+  const members: MemberFacts[] = team.map((m, i) => ({ slot: i + 1, userId: m.userId, role: m.role, did: m.did, login: !!m.login, commits: 0, share: 0, lastAt: null, matchedBy: null }));
   const rank: Record<Match, number> = { "GitHub profile": 3, email: 2, name: 1 };
   const outside = new Map<string, Outsider>();
   const repoTeam: Record<string, number> = {};
@@ -97,8 +118,8 @@ export function matchTeam(team: TeamMember[], repos: RepoFacts[]) {
       if ((email && m.emails.includes(email)) || (extra && m.emails.some((e) => extra.emails.has(e)))) return [i, "email"];
     }
     for (let i = 0; i < team.length; i++) {
-      const n = norm(team[i].name);
-      if (n.includes(" ") && ((name && norm(name) === n) || extra?.names.has(n))) return [i, "name"];
+      for (const n of [norm(team[i].name), norm(team[i].realName)])
+        if (n.includes(" ") && ((name && norm(name) === n) || extra?.names.has(n))) return [i, "name"];
     }
     return null;
   };
@@ -151,9 +172,11 @@ export function matchTeam(team: TeamMember[], repos: RepoFacts[]) {
   return { members, outsiders, total, repoTeam };
 }
 
-/* Checks that need no AI: plain facts about the repos, the site and who wrote the code. */
+/* Checks that need no AI: plain facts about the repos, the site and who wrote the code. People outside the team are
+   "Committer 1"…. With `anonymous`, nothing is named, and of who wrote the code only whether the team made most of it.
+   `namedCommits` is given when a teammate is anonymous: the commits that match without anything they keep hidden. */
 export function autoChecks(p: { name: string; created_at: number }, repos: RepoSummary[], rawRepos: RepoFacts[], sites: SiteFacts[], videos: Report["videos"],
-  unread: string[], members: MemberFacts[], outsiders: Outsider[], total: number): Check[] {
+  unread: string[], members: MemberFacts[], outsiders: Outsider[], total: number, anonymous = false, namedCommits?: number): Check[] {
   const out: Check[] = [];
   const tokens = norm(p.name).split(" ").filter((w) => w.length >= 3);
   const mentions = (...texts: (string | undefined)[]) => !tokens.length || tokens.some((w) => norm(texts.join(" ")).split(" ").includes(w));
@@ -165,7 +188,8 @@ export function autoChecks(p: { name: string; created_at: number }, repos: RepoS
       return;
     }
     out.push({ status: "ok", text: `${r.full} is public. Created ${date(r.createdAt!)}, last pushed ${date(r.pushedAt!)}.` });
-    if (r.fork) {
+    if (r.fork && anonymous) out.push({ status: "warn", text: `${r.full} is a copy (fork) of another repo. Check which commits are the team's own.` });
+    else if (r.fork) {
       const own = r.teamCommits ?? 0;
       out.push({ status: own >= 10 ? "warn" : "bad", text: `${r.full} is a copy (fork) of ${r.parent ?? "another repo"}. ${own} of its commits are the team's own.` });
     }
@@ -179,26 +203,35 @@ export function autoChecks(p: { name: string; created_at: number }, repos: RepoS
     if (n > 0 && r.sinceStart === 0)
       out.push({ status: "warn", text: `No commits in ${r.full} since the project started on Connect (${date(p.created_at)}).` });
     if (!r.hasReadme) out.push({ status: "warn", text: `${r.full} has no README, so it does not say what it is.` });
-    else if (!mentions(raw.readme?.slice(0, 3000), r.full)) out.push({ status: "warn", text: `The README of ${r.full} does not mention ${p.name}.` });
+    else if (!mentions(raw.readme?.slice(0, 3000), raw.full)) out.push({ status: "warn", text: `The README of ${r.full} does not mention ${p.name}.` });
   });
   if (total > 0) {
     const team = members.reduce((s, m) => s + m.commits, 0) / total;
-    const noGit = members.filter((m) => !m.login);
-    const others = outsiders.map((o) => `${o.who} (${pct(o.share)})`);
-    if (team >= 0.6) out.push({ status: "ok", text: `The team made ${pct(team)} of the commits.` });
+    const noGit = anonymous ? [] : members.filter((m) => !m.login);
+    const others = outsiders.map((o, i) => `${committer(i)} (${pct(o.share)})`);
+    if (anonymous) {
+      const most: Check = team >= 0.6 ? { status: "ok", text: "The team made at least 60% of the commits." }
+        : { status: "warn", text: "Less than 60% of the commits match this team. If some of the rest are a teammate's, they should add their GitHub to their profile. Commits by someone who deleted their account cannot be matched." };
+      out.push(namedCommits !== undefined && namedCommits / total < 0.6
+        ? { ...most, forTeam: { status: "unknown", text: "While a teammate is anonymous, only reviewers and admins see whether the team made most of the commits. Otherwise it could be used to guess who that is." } }
+        : most);
+    } else if (team >= 0.6) out.push({ status: "ok", text: `The team made ${pct(team)} of the commits.` });
     else if (noGit.length) out.push({ status: "warn", text: `Only ${pct(team)} of the commits match this team. The rest are by ${list(others) || "accounts not on the team"}. If one of them is a teammate, they should add their GitHub to their profile.` });
     else out.push({ status: "bad", text: `Only ${pct(team)} of the commits are by this team. Most are by ${list(others) || "people not on the team"}.` });
     if (noGit.length) out.push({ status: "unknown", text: `${list(noGit.map((m) => `Member ${m.slot}`))} ${noGit.length === 1 ? "has" : "have"} no GitHub on their profile, so their commits cannot be matched.` });
   }
-  for (const s of sites) {
-    if (!s.ok) out.push({ status: "bad", text: `${host(s.url)} did not open: ${s.note}.` });
-    else if (s.appShell) out.push({ status: "unknown", text: `${host(s.url)} opened, but it builds itself in the browser, so Connect could read little of it. Open it yourself.` });
-    else if (!mentions(s.title, s.description, s.text, ...(s.headings ?? []))) out.push({ status: "warn", text: `${host(s.url)} opened, but nothing on it mentions ${p.name}${s.title ? ` (its title is “${s.title}”)` : ""}.` });
-    else out.push({ status: "ok", text: `${host(s.url)} opened${s.title ? `: “${s.title}”` : ""}.` });
+  for (const [i, s] of sites.entries()) {
+    const at = anonymous ? `Live site ${i + 1}` : host(s.url), title = anonymous ? "" : s.title;
+    if (!s.ok) out.push({ status: "bad", text: `${at} did not open: ${s.note}.` });
+    else if (s.appShell) out.push({ status: "unknown", text: `${at} opened, but it builds itself in the browser, so Connect could read little of it. Open it yourself.` });
+    else if (!mentions(s.title, s.description, s.text, ...(s.headings ?? []))) out.push({ status: "warn", text: `${at} opened, but nothing on it mentions ${p.name}${title ? ` (its title is “${title}”)` : ""}.` });
+    else out.push({ status: "ok", text: `${at} opened${title ? `: “${title}”` : ""}.` });
   }
-  for (const v of videos)
-    out.push(v.ok ? { status: mentions(v.title) ? "ok" : "unknown", text: `Demo video: “${v.title}” on ${v.channel || "YouTube"}${mentions(v.title) ? "" : ". Its title does not mention the project"}.` }
+  for (const [i, v] of videos.entries()) {
+    const what = anonymous ? `Demo video ${i + 1} was found` : `Demo video: “${v.title}” on ${v.channel || "YouTube"}`;
+    out.push(v.ok ? { status: mentions(v.title) ? "ok" : "unknown", text: `${what}${mentions(v.title) ? "" : ". Its title does not mention the project"}.` }
       : { status: "unknown", text: "A YouTube link could not be read. It may be private or removed." });
+  }
   if (unread.length) out.push({ status: "unknown", text: `Connect cannot read ${list(unread)}. Open ${unread.length === 1 ? "it" : "them"} yourself.` });
   return out;
 }
@@ -226,7 +259,7 @@ saying what the evidence shows and what it does not.
 Rules:
 - Use only the facts given. Never invent commits, files, numbers or features.
 - Write for a person. Never mention the JSON's field names (such as other_committers or says_they_did); say "other people who committed", "what they say they did".
-- Refer to people only as "Member 1", "Member 2" and so on, exactly as in the facts. Commit authors outside the team may be named as given.
+- Refer to people only as "Member 1", "Member 2" and so on, and to commit authors outside the team only as "Committer 1", "Committer 2" and so on, exactly as in the facts.
 - A member with github "not on profile" may have commits under an account listed in other_committers. Say so instead of assuming they did nothing.
 - Do not give an overall verdict, score, rating or recommendation. The reviewer decides.
 - Missing evidence is not proof of faking: say neutrally what is missing.
@@ -264,7 +297,7 @@ export function parseAi(text: string): AiPart | null {
   } catch { return null; }
 }
 
-/* The facts as Gemini sees them: claims, evidence and the automatic checks, with people as "Member N". */
+/* The facts as Gemini sees them: claims, evidence and the automatic checks, with people as "Member N" or "Committer N". */
 function factsFor(p: Row, skills: string[], milestones: Row[], members: MemberFacts[], outsiders: Outsider[], total: number,
   repos: RepoSummary[], raw: RepoFacts[], sites: SiteFacts[], videos: Report["videos"], unread: string[], checks: Check[]) {
   return {
@@ -274,7 +307,7 @@ function factsFor(p: Row, skills: string[], milestones: Row[], members: MemberFa
       github: !m.login ? (m.matchedBy ? "not on profile, but commits matched by email or name" : "not on profile") : m.commits ? "on profile, commits matched" : "on profile, but no commits from it",
       commits: m.commits, share_of_all_commits: total ? pct(m.share) : "no commits read", last_commit: m.lastAt ? date(m.lastAt) : null,
     })),
-    other_committers: outsiders.map((o) => ({ who: o.who, commits: o.commits, share_of_all_commits: pct(o.share) })),
+    other_committers: outsiders.map((o, i) => ({ who: committer(i), commits: o.commits, share_of_all_commits: pct(o.share) })),
     repos: repos.map((r, i) => r.ok ? {
       name: r.full, fork_of: r.fork ? r.parent : null, created: date(r.createdAt!), last_push: date(r.pushedAt!),
       languages: (r.languages ?? []).map((l) => `${l.name} ${l.pct}%`).join(", ") || "none detected",
@@ -309,43 +342,63 @@ export async function checkProof(projectId: number, byId: number, deps: Deps = L
       Promise.all(src.videos.map((u) => deps.readVideo(u))),
     ]);
     const team: TeamMember[] = all(
-      `SELECT u.id, u.name, u.email, u.college_email, u.github, m.role, m.did FROM members m JOIN users u ON u.id=m.user_id
+      `SELECT u.id, u.name, u.anon, u.real_name, u.email, u.college_email, u.github, m.role, m.did FROM members m JOIN users u ON u.id=m.user_id
        WHERE m.project_id=? AND m.status='active' ORDER BY (u.id=?) DESC, m.rowid`, p.id, p.lead_id).map((u) => ({
-      userId: u.id, name: u.name, login: githubLogin(u.github), role: String(u.role ?? ""), did: String(u.did ?? ""),
+      userId: u.id, name: u.name, realName: u.anon ? realName(u) : undefined, login: githubLogin(u.github), role: String(u.role ?? ""), did: String(u.did ?? ""),
       emails: [u.email, u.college_email].filter(Boolean).map((e: string) => e.toLowerCase()),
     }));
     const { members, outsiders, total, repoTeam } = matchTeam(team, rawRepos);
-    const repos: RepoSummary[] = rawRepos.map((r) => {
-      if (!r.ok) return { url: r.url, full: r.full, ok: false, error: r.error, limited: r.limited };
+    // With someone anonymous or deleted everyone's commits still count for the team, but what is kept, shown or sent names nobody.
+    const anonymous = mustNameNobody(p.id);
+    const unread = anonymous ? [...new Set(src.unread.map((u) => (u.startsWith(UNOPENED) ? UNOPENED : u)))] : src.unread;
+    const repos: RepoSummary[] = rawRepos.map((r, i) => {
+      const shownAs = anonymous ? { url: "", full: `Repo ${i + 1}` } : { url: r.url, full: r.full };
+      if (!r.ok) return { ...shownAs, ok: false, error: r.error, limited: r.limited };
       const since = (r.recent ?? []).filter((c) => c.at >= p.created_at).length;
       return {
-        url: r.url, full: r.full, ok: true, fork: r.fork, parent: r.parent, createdAt: r.createdAt, pushedAt: r.pushedAt, languages: r.languages,
-        totalCommits: r.totalCommits, teamCommits: repoTeam[r.full] ?? 0, sinceStart: since, sinceStartCapped: since >= 100, hasReadme: !!r.readme,
+        ...shownAs, ok: true, fork: r.fork, parent: anonymous ? null : r.parent, createdAt: r.createdAt, pushedAt: r.pushedAt, languages: r.languages,
+        totalCommits: r.totalCommits, teamCommits: anonymous ? undefined : repoTeam[r.full] ?? 0, sinceStart: since, sinceStartCapped: since >= 100, hasReadme: !!r.readme,
       };
     });
-    const checks = autoChecks(p, repos, rawRepos, sites, videos, src.unread, members, outsiders, total);
-    const skills = all("SELECT skill FROM project_skills WHERE project_id=? ORDER BY rowid", p.id).map((r) => String(r.skill));
-    const milestones = all("SELECT title, done FROM milestones WHERE project_id=? ORDER BY id", p.id);
-    const facts = factsFor(p, skills, milestones, members, outsiders, total, repos, rawRepos, sites, videos, src.unread, checks);
-    const answer = await deps.ask(SYSTEM, JSON.stringify(facts), { schema: SCHEMA, thinking: ThinkingLevel.MEDIUM, timeoutMs: 75_000 });
+    const named = team.filter((m) => m.realName === undefined);
+    const namedCommits = named.length < team.length ? matchTeam(named, rawRepos).members.reduce((s, m) => s + m.commits, 0) : undefined;
+    const checks = autoChecks(p, repos, rawRepos, sites, videos, unread, members, outsiders, total, anonymous, namedCommits);
+    let answer: Awaited<ReturnType<Deps["ask"]>> = { error: NO_AI };
+    if (!anonymous) {
+      const skills = all("SELECT skill FROM project_skills WHERE project_id=? ORDER BY rowid", p.id).map((r) => String(r.skill));
+      const milestones = all("SELECT title, done FROM milestones WHERE project_id=? ORDER BY id", p.id);
+      const facts = factsFor(p, skills, milestones, members, outsiders, total, repos, rawRepos, sites, videos, unread, checks);
+      answer = await deps.ask(SYSTEM, JSON.stringify(facts), { schema: SCHEMA, thinking: ThinkingLevel.MEDIUM, timeoutMs: 75_000 });
+      // The AI can take over a minute, long enough for someone to go anonymous or delete their account.
+      if (mustNameNobody(p.id)) return { error: "Someone on this project went anonymous or deleted their account while the check ran, so it was not saved. Run it again." };
+    }
     const ai = answer.text ? parseAi(answer.text) : null;
     const report: Report = {
-      v: 1, repos, videos, unread: src.unread, members, outsiders, total, checks,
-      sites: sites.map((s) => ({ url: s.url, ok: s.ok, status: s.status, note: s.note, title: s.title, appShell: s.appShell })),
+      v: 1, repos, unread, total, checks,
+      members: anonymous ? [] : members,
+      outsiders: anonymous ? [] : outsiders,
+      videos: anonymous ? videos.map((v) => ({ url: "", ok: v.ok })) : videos,
+      sites: sites.map((s) => ({ url: anonymous ? "" : s.url, ok: s.ok, status: s.status, note: s.note, title: anonymous ? undefined : s.title, appShell: s.appShell })),
+      ...(anonymous ? { anonymous } : {}),
       ...(ai ? { ai } : { aiError: answer.error ?? "The AI's answer could not be read. Try again." }),
     };
     const id = Number(run("INSERT INTO proof_checks (project_id, by_id, report, created_at) VALUES (?,?,?,?)", p.id, byId, JSON.stringify(report), now()).lastInsertRowid);
-    // Keep the last five per project.
-    run("DELETE FROM proof_checks WHERE project_id=? AND id NOT IN (SELECT id FROM proof_checks WHERE project_id=? ORDER BY id DESC LIMIT 5)", p.id, p.id);
+    // Keep the last five per project. One that names nobody replaces all the earlier ones, which may name someone.
+    run("DELETE FROM proof_checks WHERE project_id=? AND id NOT IN (SELECT id FROM proof_checks WHERE project_id=? ORDER BY id DESC LIMIT ?)", p.id, p.id, anonymous ? 1 : 5);
     return { id };
   } finally {
     running.delete(p.id);
   }
 }
 
-export function latestCheck(projectId: number): { report: Report; at: number; byId: number } | null {
+/* The newest report. Its `report` is null while it may not be shown: it was written when everyone was named, so it can
+   name people, and someone on the project is anonymous or deleted now. */
+export function latestCheck(projectId: number): { report: Report | null; at: number; byId: number } | null {
   const r = get("SELECT * FROM proof_checks WHERE project_id=? ORDER BY id DESC LIMIT 1", projectId);
   if (!r) return null;
-  try { return { report: JSON.parse(r.report) as Report, at: r.created_at, byId: r.by_id }; } catch { return null; }
+  try {
+    const report = JSON.parse(r.report) as Report;
+    return { report: report.anonymous || !mustNameNobody(projectId) ? report : null, at: r.created_at, byId: r.by_id };
+  } catch { return null; }
 }
 export const isRunning = (projectId: number) => running.has(projectId);
