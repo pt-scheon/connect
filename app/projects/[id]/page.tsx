@@ -94,6 +94,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
   const live = p.live_url ? get("SELECT * FROM live_checks WHERE project_id=? AND url=? ORDER BY id DESC LIMIT 1", id, p.live_url) : null;
   // The AI proof check: the team (before review), its reviewers and admins. Same rule as runProofCheck.
   const proofCheck = p.status !== "dropped" && (onTeam || canReview || !!me.admin);
+  const judge = !!(canReview || me.admin); // only they learn whether an anonymous teammate's hidden name matched
   const iReviewed = reviews.some((r) => r.reviewer_id === me.id);
   const lastMove = get("SELECT MAX(created_at) t FROM updates WHERE project_id=?", id)?.t ?? p.created_at;
   const quietDays = Math.floor((now() - lastMove) / 86400);
@@ -214,7 +215,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
               {iReviewed && <span className="small muted">You have reviewed this. Picking again replaces your verdict.</span>}
             </div>
           )}
-          {p.status === "review" && proofCheck && <ProofCheck projectId={id} canRun />}
+          {p.status === "review" && proofCheck && <ProofCheck projectId={id} canRun judge={judge} />}
 
           {onTeam && (() => {
             const fresh = unreadTeam(id, me.id);
@@ -396,7 +397,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
           {onTeam && !lead && open && (
             <F action={A.leaveProject} back={back} hidden={{ id }} confirm="Leave this project?"><button className="btn danger sm">Leave project{mine.stake ? ` · lose your ${mine.stake} stake` : ""}</button></F>
           )}
-          {p.status !== "review" && proofCheck && <ProofCheck projectId={id} canRun />}
+          {p.status !== "review" && proofCheck && <ProofCheck projectId={id} canRun judge={judge} />}
 
           <div className="card" id="questions">
             <h2>Questions</h2>
