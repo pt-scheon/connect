@@ -49,3 +49,6 @@
   .hub-phead .btn.sm{min-height:36px;padding:0 12px}
 }
 @media (prefers-reduced-motion:reduce){.hub-row{transition:none}}
+.hub-head-actions{display:flex;align-items:center;gap:6px}
+.hub-readall{min-height:34px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--line2);background:transparent;color:var(--ink);font:500 .85rem var(--body);cursor:pointer;white-space:nowrap}
+.hub-readall:hover{background:var(--pill)}.hub-readall:disabled{opacity:.6;cursor:default}

@@ -56,3 +56,4 @@
 .tc-alert-yes{padding:0 20px;background:#1fa855;color:var(--white)}
 .tc-alert-no:hover{background:rgb(255 255 255 / .18)}.tc-alert-yes:hover{background:#178c46}
 .tc-alert button:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+.tc-alert-text>.tc-alert-when{font:500 .74rem var(--mono);opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

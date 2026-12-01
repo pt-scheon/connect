@@ -86,8 +86,8 @@ function day(t: number) {
 }
 
 /* One conversation: bubbles grouped by day, new messages every few seconds, Enter to send. */
-export function Chat({ other, initial, initialOlder = false, initialSeen, canSend, reason, projects = [], callButtons, anon = false }: {
-  other: Person & { branch?: string }; initial: Msg[]; initialOlder?: boolean; initialSeen: number; canSend: boolean; reason?: string;
+export function Chat({ me, other, initial, initialOlder = false, initialSeen, canSend, reason, projects = [], callButtons, anon = false }: {
+  me: number; other: Person & { branch?: string }; initial: Msg[]; initialOlder?: boolean; initialSeen: number; canSend: boolean; reason?: string;
   projects?: ShareableProject[]; callButtons?: React.ReactNode; anon?: boolean;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(initial);
@@ -98,6 +98,16 @@ export function Chat({ other, initial, initialOlder = false, initialSeen, canSen
   const [seenUpTo, setSeen] = useState(initialSeen);
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
+  // What you were writing to this person last time, kept on this device only (per account, per person). It goes
+  // once the message is sent or the box is emptied.
+  const dk = `connect:dmdraft:${me}:${other.id}`;
+  useEffect(() => {
+    try { const d = localStorage.getItem(dk); if (d) setText(d); } catch { /* storage is off */ }
+  }, [dk]);
+  useEffect(() => {
+    const t = setTimeout(() => { try { if (text.trim()) localStorage.setItem(dk, text); else localStorage.removeItem(dk); } catch { /* storage is off */ } }, 300);
+    return () => clearTimeout(t);
+  }, [text, dk]);
   const [sending, start] = useTransition();
   const [files, setFiles] = useState<Pending[]>([]);
   const [uploading, setUploading] = useState(false);

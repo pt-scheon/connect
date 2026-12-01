@@ -49,7 +49,8 @@ export function TeamCallAlert() {
       const c = fresh[0];
       quiet();
       stop.current = tone("ring");
-      navigator.vibrate?.([400, 200, 400]);
+      // Browsers block vibrating before the first tap on the page, and log an error for it.
+      if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([400, 200, 400]);
       ringTimer.current = setTimeout(quiet, RING_FOR);
       const who = c.from?.name ?? "A teammate";
       systemNote(`${who} started a ${c.video ? "video" : "voice"} call`, `${c.projectName} team call on Connect. Tap to join.`, `teamcall-${c.id}`, `/projects/${c.project}/chat?join=1`);
@@ -62,11 +63,35 @@ export function TeamCallAlert() {
   useEffect(() => { setCanAsk(typeof Notification !== "undefined" && Notification.permission === "default"); }, [calls.length]);
 
   const visible = calls.filter((c) => !path.startsWith(`/projects/${c.project}/`));
-  if (!visible.length) return null;
-  const c = visible[0];
+  const top = visible[0];
+  // How long ago the call started, kept fresh while the popup is up.
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    if (!top) return;
+    setNow(Math.floor(Date.now() / 1000));
+    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 15_000);
+    return () => clearInterval(t);
+  }, [top]);
+  // Esc dismisses the popup on top, unless the person is typing somewhere.
+  useEffect(() => {
+    if (!top) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !el.closest(".tc-alert")) return;
+      quiet(); closeSystemNote(`teamcall-${top.id}`); setCalls((xs) => xs.filter((x) => x.id !== top.id));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [top]);
+
+  if (!top) return null;
+  const c = top;
   const dismiss = () => { quiet(); closeSystemNote(`teamcall-${c.id}`); setCalls((xs) => xs.filter((x) => x.id !== c.id)); };
   const join = () => { quiet(); closeSystemNote(`teamcall-${c.id}`); setCalls((xs) => xs.filter((x) => x.id !== c.id)); router.push(`/projects/${c.project}/chat?join=1`); };
   const who = c.from?.name ?? "A teammate";
+  const mins = Math.floor(Math.max(0, now - c.since) / 60);
+  const ago = mins < 1 ? "Just now" : `${mins} min ago`;
 
   return (
     <div className="tc-alert" role="alertdialog" aria-live="assertive" aria-label={`${who} started a team call in ${c.projectName}`}>
@@ -76,6 +101,7 @@ export function TeamCallAlert() {
       <span className="tc-alert-text">
         <b className="ellipsis">{who}</b>
         <span className="ellipsis">{c.video ? "Video" : "Voice"} call · {c.projectName}{visible.length > 1 ? ` · ${visible.length - 1} more` : ""}</span>
+        <span className="tc-alert-when"><span className="sr-only">Started </span>{ago}</span>
         {canAsk && (
           <button type="button" className="tc-alert-ask" onClick={() => void Notification.requestPermission().then((p) => setCanAsk(p === "default"))}>
             Alert me when Connect is in the background
@@ -83,7 +109,7 @@ export function TeamCallAlert() {
         )}
       </span>
       <span className="tc-alert-actions">
-        <button type="button" className="tc-alert-no" onClick={dismiss} aria-label="Dismiss">
+        <button type="button" className="tc-alert-no" onClick={dismiss} aria-label="Dismiss" title="Dismiss (Esc)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
         <button type="button" className="tc-alert-yes" onClick={join}>Join</button>

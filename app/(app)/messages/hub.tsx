@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { hubData, hubMentions, type HubRow, type Mention } from "@/app/hub-actions";
+import { hubData, hubMentions, markAllHubRead, type HubRow, type Mention } from "@/app/hub-actions";
 import { usePull } from "@/app/live";
 import { AVATAR } from "@/app/bits";
 import "./hub.css";
@@ -44,6 +44,7 @@ export function Hub({ initial, people, children }: { initial: HubRow[]; people: 
   const [tab, setTab] = useState<Tab>("all");
   const [q, setQ] = useState("");
   const [mentions, setMentions] = useState<Mention[] | null>(null);
+  const [clearing, setClearing] = useState(false);
   const open = path !== "/messages";
   const picking = !open && search.has("new");
 
@@ -75,7 +76,17 @@ export function Hub({ initial, people, children }: { initial: HubRow[]; people: 
       <nav className="convos hub-list" aria-label="Conversations">
         <div className="hub-head">
           <h1>Messages</h1>
-          <Link href="/messages?new=1" className="btn sm">New</Link>
+          <span className="hub-head-actions">
+            {counts.all > 0 && (
+              <button type="button" className="hub-readall" disabled={clearing} onClick={async () => {
+                setClearing(true);
+                const r = await markAllHubRead();
+                if (!("error" in r)) { setRows(r.rows); setMentions((m) => m?.map((x) => ({ ...x, unread: false })) ?? null); }
+                setClearing(false);
+              }}>{clearing ? "Marking…" : "Mark all read"}</button>
+            )}
+            <Link href="/messages?new=1" className="btn sm">New</Link>
+          </span>
         </div>
         <label className="hub-search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>

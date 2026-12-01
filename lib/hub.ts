@@ -58,6 +58,24 @@ export function unreadTotals(userId: number): { messages: number; inbox: number 
   return { messages: unreadMessages(userId) + team, inbox: inbox as number };
 }
 
+/* "Mark all read" in the hub: every project chat read up to its newest message, and every direct message to the person
+   marked seen (the sender sees "Seen", as when the chat is opened). Messages from people they blocked are left alone,
+   since those are never counted. Returns whom to tell: projects whose read marks moved, and people whose messages
+   are now seen. No publishing here: lib/realtime.ts imports this file. */
+export function markAllRead(userId: number): { projects: number[]; senders: number[] } {
+  const projects: number[] = [];
+  for (const p of myProjects(userId)) {
+    const top = p.top ?? 0;
+    if (top <= p.last_read) continue;
+    run("INSERT INTO team_reads (project_id, user_id, last_id) VALUES (?,?,?) ON CONFLICT (project_id, user_id) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)", p.id, userId, top);
+    projects.push(p.id);
+  }
+  const blocked = "SELECT blocked_id FROM blocks WHERE user_id=?";
+  const senders = all(`SELECT DISTINCT from_id FROM messages WHERE to_id=? AND seen=0 AND from_id NOT IN (${blocked})`, userId, userId).map((r) => r.from_id as number);
+  if (senders.length) run(`UPDATE messages SET seen=1 WHERE to_id=? AND seen=0 AND from_id NOT IN (${blocked})`, userId, userId);
+  return { projects, senders };
+}
+
 export type HubRow = {
   key: string; kind: "project" | "dm"; id: number; name: string; picture: string | null; href: string;
   sub: string; last: { text: string; at: number; mine: boolean } | null; at: number;
