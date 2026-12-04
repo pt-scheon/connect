@@ -102,3 +102,25 @@ test("mentions list: only from projects the person is on now, never their own me
   const list = mentionsOf(get("SELECT * FROM users WHERE id=1"));
   assert.deepEqual(list.map((m) => [m.id, m.from, m.projectName, m.unread]), [[m1, "Arjun Mane", "Attend", true]]);
 });
+
+test("mark all read: every project chat and direct message to the person, and nothing of anyone else's", async () => {
+  const { a, b, old } = await setup();
+  const { run, now, get } = await import("../lib/db");
+  const { markAllRead, unreadTotals } = await import("../lib/hub");
+  run("INSERT INTO team_messages (project_id, user_id, text, created_at) VALUES (?,2,'API is up',?),(?,2,'hey @[1]',?)", a, now(), b, now());
+  run("INSERT INTO team_messages (project_id, user_id, text, created_at) VALUES (?,3,'old team chatter',?)", old, now());
+  run("INSERT INTO messages (from_id, to_id, text, created_at) VALUES (4,1,'are you free?',?),(2,1,'call?',?),(1,4,'mine',?),(4,2,'to Arjun',?)", now(), now(), now(), now());
+  run("INSERT INTO blocks (user_id, blocked_id) VALUES (1,3)");
+  run("INSERT INTO messages (from_id, to_id, text, created_at) VALUES (3,1,'from someone she blocked',?)", now());
+  assert.ok(unreadTotals(1).messages > 0);
+
+  const r = markAllRead(1);
+  assert.deepEqual([...r.projects].sort(), [a, b].sort(), "only her current projects");
+  assert.deepEqual([...r.senders].sort(), [2, 4], "the people whose messages are now seen");
+  assert.equal(unreadTotals(1).messages, 0, "nothing unread left");
+  assert.equal(get("SELECT seen FROM messages WHERE text='to Arjun'").seen, 0, "Arjun's messages are his");
+  assert.equal(get("SELECT seen FROM messages WHERE text='mine'").seen, 0, "her own sent message is not marked seen for Sneha");
+  assert.equal(get("SELECT seen FROM messages WHERE text='from someone she blocked'").seen, 0, "no Seen for someone she blocked");
+  assert.equal(get("SELECT COUNT(*) n FROM team_reads WHERE user_id=1 AND project_id=?", old).n, 0, "not a project she left");
+  assert.deepEqual(markAllRead(1), { projects: [], senders: [] }, "again: nothing to do");
+});
