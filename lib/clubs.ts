@@ -1,6 +1,7 @@
 import { all, db, get, run, now, type Row } from "./db";
 import { notify } from "./notify";
 import { NAME } from "./identity";
+import { cancelRsvps } from "./plans";
 
 /* Clubs. Any verified member can ask to start one, even a club of just themselves, but it stays hidden until an
    admin of their community approves it. Inside an approved club, the lead and the co-leads they choose run it:
@@ -162,6 +163,7 @@ export function deleteClub(me: Me, c: Row, typed: string): string | null {
   if (cleanName(typed).toLowerCase() !== cleanName(c.name).toLowerCase()) return "Type the club's name exactly to delete it.";
   const people = all("SELECT user_id FROM club_members WHERE club_id=? AND confirmed=1 AND user_id<>?", c.id, me.id).map((r) => r.user_id as number);
   db.transaction(() => {
+    run("DELETE FROM plan_rsvps WHERE plan_id IN (SELECT id FROM club_plans WHERE club_id=?)", c.id);
     run("DELETE FROM club_plans WHERE club_id=?", c.id);
     run("DELETE FROM club_members WHERE club_id=?", c.id);
     run("UPDATE commissions SET club_id=NULL WHERE club_id=?", c.id);
@@ -188,6 +190,11 @@ export function addPlan(me: Me, c: Row, title: string, about: string, day: strin
 }
 export function removePlan(me: Me, c: Row, planId: number): string | null {
   if (!manages(c, me)) return "Only the club's lead or co-leads can remove plans.";
+  const plan = get("SELECT * FROM club_plans WHERE id=? AND club_id=?", planId, c.id);
+  if (!plan) return null;
+  // People going to it hear it is off, unless it is already over.
+  if (plan.day >= now() - 86400) cancelRsvps(plan.id, me.id, c.name, plan.title, plan.day);
+  else run("DELETE FROM plan_rsvps WHERE plan_id=?", plan.id);
   run("DELETE FROM club_plans WHERE id=? AND club_id=?", planId, c.id);
   return null;
 }

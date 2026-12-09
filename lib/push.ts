@@ -1,5 +1,6 @@
 import webpush from "web-push";
-import { all, run } from "./db";
+import { all, get, run } from "./db";
+import { quietNow } from "./quiet";
 
 /* Web push: rings a phone or laptop for a call, and brings messages, even when Connect is closed.
    Needs VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (made once with web-push's generateVAPIDKeys).
@@ -26,6 +27,8 @@ export type PushData =
 /* Sends to every device the person turned alerts on for. Dead subscriptions are removed. Never throws. */
 export async function push(userId: number, data: PushData, opts: { ttl?: number; urgent?: boolean } = {}) {
   if (!setup()) return;
+  // Quiet hours (Settings): the phone stays silent, apart from calls if the person lets them ring. The inbox still fills.
+  if (quiet(userId, data)) return;
   const subs = all("SELECT * FROM push_subs WHERE user_id=?", userId);
   await Promise.all(subs.map(async (s) => {
     try {
@@ -55,4 +58,10 @@ export function savePushSub(userId: number, sub: { endpoint?: string; keys?: { p
 /* A new chat message for someone. Their phone shows it only if Connect is not on screen. */
 export function pushMessage(to: number, from: { id: number; name: string }, text: string) {
   void push(to, { type: "msg", from: { id: from.id, name: from.name }, text: text.length > 140 ? text.slice(0, 137) + "..." : text });
+}
+
+/* Whether this alert waits because of the person's quiet hours. A call and its end go together. */
+export function quiet(userId: number, data: PushData, ms = Date.now()): boolean {
+  const u = get("SELECT quiet_from, quiet_to, quiet_calls FROM users WHERE id=?", userId);
+  return quietNow(u, data.type === "call" || data.type === "call-end" ? "call" : "other", ms);
 }

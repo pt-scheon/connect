@@ -31,6 +31,9 @@ import { mailReady, sendMail } from "@/lib/mail";
 import { remove as removeFile, save as saveFile, sniff, cleanName } from "@/lib/files";
 import { checkLive, liveUrl } from "@/lib/live";
 import { eligibleReviewers, pickReviewers, teamTies, verdictOf } from "@/lib/reviewers";
+import { ideaGoesPublic, linkIdea } from "@/lib/ideas";
+import { alertRole } from "@/lib/rolealerts";
+import { hourSetting } from "@/lib/quiet";
 
 /* ---------- plumbing ---------- */
 function safeBack(v: FormDataEntryValue | null) {
@@ -266,19 +269,24 @@ export async function createProject(fd: FormData) {
   if (!name || !pitch || !ms.length) fail("Give it a name, one line on what it does, and at least one milestone.");
   // hidden: 0 shows it to the whole community, 2 keeps it to the team (1 is an admin hiding it).
   const priv = s("visibility") === "private";
-  const id = db.transaction(() => {
+  const { id, roleIds } = db.transaction(() => {
     const pid = Number(run("INSERT INTO projects (name, pitch, status, lead_id, college_id, created_at, hidden) VALUES (?,?,?,?,?,?,?)",
       name, pitch, roles.length ? "recruiting" : "building", me.id, me.college_id, now(), priv ? 2 : 0).lastInsertRowid);
     run("INSERT INTO members (project_id, user_id, role) VALUES (?,?,?)", pid, me.id, s("myrole", 60) || "Lead");
     for (const m of ms) run("INSERT INTO milestones (project_id, title) VALUES (?,?)", pid, m.slice(0, 120));
     for (const k of parseSkills(s("skills", 300))) run("INSERT OR IGNORE INTO project_skills (project_id, skill) VALUES (?,?)", pid, k);
+    const roleIds: number[] = [];
     for (const r of roles) {
       const [title, ...note] = r.split(" - ");
-      run("INSERT INTO roles (project_id, title, note) VALUES (?,?,?)", pid, title.slice(0, 60), note.join(" - ").slice(0, 160));
+      roleIds.push(Number(run("INSERT INTO roles (project_id, title, note) VALUES (?,?,?)", pid, title.slice(0, 60), note.join(" - ").slice(0, 160)).lastInsertRowid));
     }
     logUpdate(pid, me.id, `${NAME} posted the project`, "event", me.id);
-    return pid;
+    // Started from an idea on the board: the two are linked, and whoever posted the idea hears about it.
+    if (s("idea", 12)) linkIdea(me, s("idea", 12), pid, !priv);
+    return { id: pid, roleIds };
   })();
+  // People open to projects whose skills fit a role hear about it, once the page has answered.
+  if (!priv && roleIds.length) after(() => { for (const r of roleIds) alertRole(r); });
   done(`/projects/${id}`, priv ? "Project created. It is private: only your team can see it until you make it public." : "Project posted.");
 }
 /* The lead decides who sees an open project: everyone in the community, or only the team. An admin's hiding wins. */
@@ -289,7 +297,12 @@ export async function setVisibility(fd: FormData) {
   if (p!.hidden === 1) fail("An admin has hidden this project, so only they can show it again.");
   const priv = s("visibility") === "private";
   run("UPDATE projects SET hidden=? WHERE id=?", priv ? 2 : 0, p!.id);
-  if (!priv && p!.hidden === 2) logUpdate(p!.id, me.id, `${NAME} made the project public`, "event", me.id);
+  if (!priv && p!.hidden === 2) {
+    logUpdate(p!.id, me.id, `${NAME} made the project public`, "event", me.id);
+    ideaGoesPublic(p!.id, me.id);
+    const openRoles = all("SELECT id FROM roles WHERE project_id=? AND open=1", p!.id).map((r) => r.id as number);
+    after(() => { for (const r of openRoles) alertRole(r); });
+  }
   done(back, priv ? "Private. Only your team and your community's admins can see it now." : "Public. Everyone in your community can find it now.");
 }
 export async function editProject(fd: FormData) {
@@ -360,10 +373,12 @@ export async function addRole(fd: FormData) {
   const p = project(n("id"), me);
   if (!p || p.lead_id !== me.id || !open(p)) fail("Only the lead can add roles to an open project.");
   if (!s("title")) fail("Name the role.");
-  db.transaction(() => {
+  const rid = db.transaction(() => {
     const rid = Number(run("INSERT INTO roles (project_id, title, note) VALUES (?,?,?)", p!.id, s("title", 60), s("note", 160)).lastInsertRowid);
     saveRoleSkills(rid, s("skills", 200));
+    return rid;
   })();
+  after(() => { alertRole(rid); });
   done(back);
 }
 /* The skills a role needs, most important first. Used to rank who fits. */
@@ -376,6 +391,7 @@ export async function setRoleSkills(fd: FormData) {
   const r = get("SELECT r.*, p.lead_id, p.college_id FROM roles r JOIN projects p ON p.id=r.project_id WHERE r.id=? AND r.open=1", n("role"));
   if (!r || r.lead_id !== me.id || r.college_id !== me.college_id) fail("Only the lead can set what a role needs.");
   saveRoleSkills(r.id, s("skills", 200));
+  after(() => { alertRole(r.id); });
   done(back, "Saved. Suggestions now follow these skills.");
 }
 export async function closeRole(fd: FormData) {
@@ -1278,6 +1294,11 @@ export async function saveSettings(fd: FormData) {
   run("UPDATE users SET email_notes=?, open_to_join=?, follow_notes=?, calls_on=?, dm_from=? WHERE id=?",
     on("email_notes"), on("open_to_join"), on("follow_notes"), on("calls_on"), fd.get("dm_from") === "team" ? "team" : "all", me.id);
   run("UPDATE users SET two_step=? WHERE id=?", on("two_step"), me.id);
+  // Role alerts, and quiet hours for phone alerts (both ends an hour of the day, or off).
+  const from = hourSetting(fd.get("quiet_from")), to = hourSetting(fd.get("quiet_to"));
+  const quietOn = from >= 0 && to >= 0 && from !== to;
+  run("UPDATE users SET role_alerts=?, quiet_from=?, quiet_to=?, quiet_calls=? WHERE id=?",
+    on("role_alerts"), quietOn ? from : -1, quietOn ? to : -1, on("quiet_calls"), me.id);
   done(back, "Settings saved.");
 }
 /* The cookie notice was closed on this device: remember it, so it is not shown again. */

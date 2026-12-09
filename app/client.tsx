@@ -88,6 +88,16 @@ export function CopyLink({ path, label = "Copy profile link" }: { path: string; 
   );
 }
 
+/* Copies any text, such as a README badge's Markdown. */
+export function CopyText({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button type="button" className="btn ghost sm" onClick={async () => {
+      try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2000); } catch { /* clipboard blocked */ }
+    }}>{done ? "Copied" : label}</button>
+  );
+}
+
 /* ---------- ask to join: a button that opens a short pitch for the lead ---------- */
 export function JoinAsk({ action, back, role, stake, title }: { action: Action; back: string; role: number; stake: number; title: string }) {
   const [openForm, setOpen] = useState(false);

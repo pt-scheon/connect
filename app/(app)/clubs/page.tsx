@@ -4,6 +4,16 @@ import { requireMember } from "@/lib/auth";
 import { CLUB } from "@/lib/clubs";
 import { requestClub } from "@/app/actions";
 import { Av, F } from "@/app/ui";
+import { comingUp } from "@/lib/plans";
+import { PlanGoing } from "./going";
+import "./plans.css";
+
+const ist = (t: number) => new Date((t + 19800) * 1000);
+/* "Today", "Tomorrow" or "Saturday", for a plan's day (midnight in India). */
+function when(day: number) {
+  const today = Math.floor((Date.now() / 1000 + 19800) / 86400), d = Math.floor((day + 19800) / 86400);
+  return d === today ? "Today" : d === today + 1 ? "Tomorrow" : ist(day).toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" });
+}
 
 export const metadata = { title: "Clubs" };
 
@@ -13,6 +23,7 @@ export default async function Clubs() {
   const members = all("SELECT cm.club_id, u.* FROM club_members cm JOIN users u ON u.id=cm.user_id JOIN clubs c ON c.id=cm.club_id WHERE cm.confirmed=1 AND c.college_id=?", me.college_id);
   const asked = all("SELECT * FROM clubs WHERE created_by=? AND status<>'active' ORDER BY created_at DESC", me.id);
   const canStart = me.role === "student" && !!me.verified;
+  const soon = comingUp(me);
   return (
     <>
       <div className="head"><div className="stack tight">
@@ -29,6 +40,24 @@ export default async function Clubs() {
             </div>
           ))}
         </div>
+      )}
+      {soon.length > 0 && (
+        <section className="cu-wrap" aria-labelledby="cu-h">
+          <h2 id="cu-h">Coming up <span className="muted">· the next two weeks</span></h2>
+          <ol className="cu">
+            {soon.map((p) => (
+              <li key={p.id} className="cu-ticket">
+                <span className="cu-stub" aria-hidden="true"><b>{ist(p.day).getUTCDate()}</b><span>{ist(p.day).toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" })}</span></span>
+                <span className="cu-body">
+                  <span className="cu-when">{when(p.day)}{p.place ? ` · ${p.place}` : ""}</span>
+                  <b className="cu-title">{p.title}</b>
+                  <Link className="cu-club" href={`/clubs/${p.club.id}#plans`}>{p.club.name}</Link>
+                  <PlanGoing plan={p.id} title={p.title} going={p.going} me={{ id: me.id, name: me.name, picture: me.picture ?? null }} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       {clubs.length === 0 && <div className="note">No clubs yet in your community. {canStart ? "Start the first one below." : ""}</div>}
       <div className="grid">

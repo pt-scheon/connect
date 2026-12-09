@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { isPublicPage } from "@/lib/routes";
 import { useUnread } from "@/app/live";
 import { Go } from "./go";
+import { Palette } from "./palette";
 
 export type TopUser = {
   id: number; name: string; picture: string | null; onboarded: boolean; member: boolean; admin: boolean;
@@ -13,7 +14,7 @@ export type TopUser = {
 };
 
 const LINKS: [href: string, label: string][] = [
-  ["/work", "work"], ["/colleges", "colleges"], ["/people", "people"],
+  ["/work", "work"], ["/colleges", "colleges"], ["/people", "people"], ["/ideas", "ideas"],
   ["/clubs", "clubs"], ["/commissions", "commissions"], ["/funding", "funding"],
 ];
 const badge = (n: number) => (n > 9 ? "9+" : n);
@@ -87,6 +88,7 @@ export function TopNav({ over, me: first, counts, signOut }: { over: boolean; me
           {me?.onboarded && <Go signedIn href="/credit" className="sh-top-link sh-top-extra" aria-current={on("/credit") ? "page" : undefined} onClick={() => setMenu(false)}>credit</Go>}
           {me?.admin && <Go signedIn href="/admin" className="sh-top-link sh-top-extra" aria-current={on("/admin") ? "page" : undefined} onClick={() => setMenu(false)}>admin</Go>}
         </nav>
+        <Palette signedIn={!!me} meId={me?.id ?? null} />
         {!me ? <Go signedIn={!!me} href="/signin" className="sh-top-link sh-top-cta">join</Go>
           : !me.onboarded ? <Go signedIn={!!me} href="/onboarding" className="sh-top-link sh-top-cta">set up</Go>
           : <>

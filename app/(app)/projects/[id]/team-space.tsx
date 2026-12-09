@@ -17,13 +17,13 @@ const names = (ps: { name: string }[]) => {
   return n.length <= 2 ? n.join(" and ") : `${n.slice(0, 2).join(", ")} and ${n.length - 2} more`;
 };
 
-/* The frame of a project's team space: header with the call buttons, the Chat / Notes / Tasks tabs, a bar when a
+/* The frame of a project's team space: header with the call buttons, the Chat / Notes / Tasks / Check-ins tabs, a bar when a
    call is on, and the call itself, which stays up while people switch tabs. */
 export function TeamSpace({ project, team, me, anon = false, chatUnread, call: first, children }: {
   project: { id: number; name: string }; team: Mate[]; me: number; anon?: boolean; chatUnread: number; call: CallInfo; children: React.ReactNode;
 }) {
   const path = usePathname();
-  const tab = /\/notes(\/|$)/.test(path) ? "notes" : /\/tasks$/.test(path) ? "tasks" : "chat";
+  const tab = /\/notes(\/|$)/.test(path) ? "notes" : /\/tasks$/.test(path) ? "tasks" : /\/checkins$/.test(path) ? "checkins" : "chat";
   const [call, setCall] = useState<CallInfo>(first);
   const [joined, setJoined] = useState<null | { video: boolean }>(null);
   const [unread, setUnread] = useState(chatUnread);
@@ -78,6 +78,7 @@ export function TeamSpace({ project, team, me, anon = false, chatUnread, call: f
         <Link href={`/projects/${project.id}/chat`} aria-current={tab === "chat" ? "page" : undefined}>Chat{unread > 0 && tab !== "chat" && <b className="ts-badge">{unread > 99 ? "99+" : unread}</b>}</Link>
         <Link href={`/projects/${project.id}/notes`} aria-current={tab === "notes" ? "page" : undefined}>Notes</Link>
         <Link href={`/projects/${project.id}/tasks`} aria-current={tab === "tasks" ? "page" : undefined}>Tasks</Link>
+        <Link href={`/projects/${project.id}/checkins`} aria-current={tab === "checkins" ? "page" : undefined}>Check-ins</Link>
       </nav>
       {live && (
         <div className="ts-callbar" role="status">

@@ -41,6 +41,13 @@ export function exportData(me: Row) {
     credit_sent: all("SELECT to_id, amount, note, created_at FROM gifts WHERE from_id=?", id),
     credit_received: all("SELECT from_id, amount, note, created_at FROM gifts WHERE to_id=?", id),
     alumni_grants: get("SELECT COUNT(*) n FROM grants WHERE alum_id=?", id)?.n ?? 0,
+    ideas_posted: all("SELECT id, title, about, skills, project_id, hidden, created_at FROM ideas WHERE user_id=? ORDER BY id", id),
+    ideas_you_want: all("SELECT idea_id, created_at FROM idea_votes WHERE user_id=? ORDER BY created_at", id),
+    // The week is the Monday it starts.
+    weekly_checkins: all("SELECT project_id, week, done, next, stuck, created_at, updated_at FROM checkins WHERE user_id=? ORDER BY week, project_id", id)
+      .map((c) => ({ ...c, week: dateFromDay(c.week) })),
+    club_plans_going_to: all("SELECT r.plan_id, p.title, p.day, r.created_at FROM plan_rsvps r LEFT JOIN club_plans p ON p.id=r.plan_id WHERE r.user_id=? ORDER BY r.created_at", id),
+    role_alerts_sent_to_you: all("SELECT role_id, created_at FROM role_alerts WHERE user_id=? ORDER BY created_at", id),
     // Mentions are shown with names, as in the chat. A deleted message keeps only that it was deleted.
     team_chat_messages_written: all(
       `SELECT project_id, id, kind, text, file_name, file_type, file_size, file_secs, reply_to, edited_at, deleted_at, deleted_kind, ref_kind, ref_id, created_at

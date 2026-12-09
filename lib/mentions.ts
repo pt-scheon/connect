@@ -24,5 +24,5 @@ export function plainText(text: string): string {
 }
 
 /* Unread team chat messages for a person (bind their id twice): from teammates, not themselves, not people they
-   blocked, and not deleted. */
-export const UNREAD_WHERE = "deleted_at IS NULL AND (user_id IS NULL OR (user_id<>? AND user_id NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?)))";
+   blocked, and not deleted. Connect's own lines count too, except those about something the person did themselves. */
+export const UNREAD_WHERE = "deleted_at IS NULL AND COALESCE(user_id, actor_id, 0)<>? AND (user_id IS NULL OR user_id NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?))";
