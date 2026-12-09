@@ -79,3 +79,38 @@
 @media (max-width:760px){.sh-end{padding-inline:16px}.sh-end-bar{flex-direction:column}}
 @media (prefers-reduced-motion:reduce){.sh-top,.sh-top *{transition:none!important}}
 @media print{.sh-top,.sh-end{display:none}}
+/* The command palette (components/shell/palette.tsx): a modal in the top layer, so nothing around the header clips it. */
+dialog.sh-k{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:min(12vh,120px) 16px 16px;border:0;background:transparent;color:#fff;overflow:auto;font:400 16px/1.35 var(--font-geist-sans),system-ui,sans-serif;text-align:left}
+dialog.sh-k:not([open]){display:none}
+dialog.sh-k::backdrop{background:rgb(15 0 0/.62);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.sh-k *{box-sizing:border-box}
+.sh-k-box{width:min(640px,100%);margin:0 auto;border:1px solid #57302c;border-radius:20px;background:#160605;box-shadow:0 30px 80px rgb(0 0 0/.6);overflow:hidden;animation:sh-k-in .24s cubic-bezier(.22,1,.36,1)}
+@keyframes sh-k-in{from{opacity:0;transform:translateY(-10px) scale(.985)}}
+.sh-k-field{display:flex;align-items:center;gap:12px;padding:14px 16px 14px 20px;border-bottom:1px solid rgb(255 255 255/.1);color:#bda9a7}
+.sh-k .sh-k-field input{flex:1;min-width:0;height:40px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:#fff;font:300 23px/1.2 var(--font-geist-sans),system-ui,sans-serif;letter-spacing:-.025em;caret-color:#e60000;outline:none}
+.sh-k .sh-k-field input::placeholder{color:#a38c8a;opacity:1}
+.sh-k .sh-k-esc{flex:none;min-width:44px;height:30px;padding:0 9px;border:1px solid rgb(255 255 255/.18);border-radius:8px;background:none;color:#bda9a7;font:500 11px/1 var(--font-geist-mono),monospace;cursor:pointer}
+.sh-k .sh-k-esc:hover{color:#fff;border-color:rgb(255 255 255/.4)}
+.sh-k-list{max-height:min(56vh,470px);overflow-y:auto;padding:4px 8px 10px;overscroll-behavior:contain;scrollbar-width:thin}
+.sh-k-cap{margin:12px 12px 4px;color:#bda9a7;font:500 11px/1.4 var(--font-geist-mono),monospace}
+.sh-k-row{position:relative;display:flex;align-items:center;gap:13px;min-height:52px;padding:8px 12px;border-radius:12px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.sh-k-row[aria-selected="true"]{background:rgb(255 255 255/.07)}
+.sh-k-row[aria-selected="true"]::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px;background:#e60000}
+.sh-k-ico{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;background:#2a1513;color:#ff665e}
+.sh-k-ico.is-person{border-radius:50%}
+.sh-k-ico.is-idea{background:#f6efed;color:#c00000}
+.sh-k-ico.is-action{background:#e60000;color:#fff}
+.sh-k-text{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.sh-k-text b{overflow:hidden;font-weight:450;letter-spacing:-.01em;text-overflow:ellipsis;white-space:nowrap}
+.sh-k-text small{overflow:hidden;color:#bda9a7;font:400 12px/1.3 var(--font-geist-mono),monospace;text-overflow:ellipsis;white-space:nowrap}
+.sh-k-go{flex:none;color:#ff665e;font:500 14px/1 var(--font-geist-mono),monospace;opacity:0;transform:translateX(-4px);transition:opacity .15s,transform .15s}
+.sh-k-row[aria-selected="true"] .sh-k-go{opacity:1;transform:none}
+.sh-k-none{margin:22px 12px;color:#bda9a7}
+.sh-k-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:8px 16px 8px 20px;border-top:1px solid rgb(255 255 255/.1)}
+.sh-k-keys{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;color:#bda9a7;font:500 11px/1.4 var(--font-geist-mono),monospace}
+.sh-k-keys kbd{display:inline-grid;place-items:center;min-width:19px;height:19px;margin-right:3px;padding:0 4px;border:1px solid rgb(255 255 255/.2);border-radius:5px;font:inherit}
+.sh-k .sh-k-clear{min-height:32px;margin-left:auto;padding:0 12px;border:1px solid rgb(255 255 255/.18);border-radius:99px;background:none;color:#bda9a7;font:500 11px/1 var(--font-geist-mono),monospace;cursor:pointer}
+.sh-k .sh-k-clear:hover{color:#fff;border-color:rgb(255 255 255/.4)}
+@media (pointer:coarse){.sh-k-keys{display:none}}
+@media (max-width:760px){dialog.sh-k{padding:10px}.sh-k .sh-k-field input{font-size:19px}.sh-k-list{max-height:calc(100dvh - 150px)}}
+@media (prefers-reduced-motion:reduce){.sh-k-box{animation:none}.sh-k-go{transition:none}}

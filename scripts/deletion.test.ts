@@ -206,6 +206,21 @@ async function world({ step = 5, anonymous }: Opts = {}) {
   await post("gone", await import("../app/api/team/attach/route"), form({ project: String(kite), file: png(`rig ${MARK}.png`) }));
   run("INSERT INTO team_tasks (project_id, title, assignee_id, created_at, updated_at) VALUES (?,'Sew the tail',?,?,?)", kite, id.gone, now(), now());
 
+  // Ideas both ways, a weekly check-in, a club plan they are going to, and a role alert they were sent.
+  const Ideas = await import("../app/idea-actions");
+  await act("gone", Ideas.postIdeaForm, { title: `Idea ${MARK}`, about: `Why ${MARK}`, skills: "python" });
+  await act("fan", Ideas.postIdeaForm, { title: "A map of every water tap", about: "So nobody walks far", skills: "" });
+  const idea = (title: string) => get("SELECT id FROM ideas WHERE title=?", title).id as number;
+  as("mate");
+  assert.ok("votes" in (await Ideas.voteIdeaAction(idea(`Idea ${MARK}`), true)));
+  as("gone");
+  assert.ok("votes" in (await Ideas.voteIdeaAction(idea("A map of every water tap"), true)));
+  assert.ok("weeks" in (await (await import("../app/checkin-actions")).saveMyCheckin(kite, { done: `Did ${MARK}`, next: `Next ${MARK}`, stuck: `Stuck ${MARK}` })));
+  const club = Number(run("INSERT INTO clubs (name, about, lead_id, college_id, status) VALUES ('Kite flyers','',?,?,'active')", id.lead, college).lastInsertRowid);
+  const plan = Number(run("INSERT INTO club_plans (club_id, title, day, created_by, created_at) VALUES (?,'Fly at dawn',?,?,?)", club, now() + 86400, id.lead, now()).lastInsertRowid);
+  assert.ok("going" in (await (await import("../app/plan-actions")).rsvpPlan(plan, true)));
+  run("INSERT INTO role_alerts (role_id, user_id, created_at) VALUES (?,?,?)", role(otter, "Scout"), id.gone, now());
+
   // Details kept only for them.
   await act("gone", A.addClaim, { text: `Claim ${MARK}` });
   await act("gone", A.saveSettings, { email_notes: true, follow_notes: true, calls_on: true, dm_from: "team", open_to_join: true });
@@ -253,11 +268,15 @@ async function world({ step = 5, anonymous }: Opts = {}) {
     const { pins } = await import("../lib/teamspace");
     const { GET } = await import("../app/api/me/export/route");
     const Inbox = await page("inbox/page.tsx"), Project = await page("projects/[id]/page.tsx"), Board = await page("work/page.tsx"), Admin = await page("admin/page.tsx"), Funding = await page("funding/page.tsx");
+    const Ideas = await page("ideas/page.tsx"), Clubs = await page("clubs/page.tsx");
+    const { loadCheckins } = await import("../app/checkin-actions");
+    const { jump } = await import("../lib/jump");
     const out: string[] = [JSON.stringify(teamMessages(kite, id.lead)), JSON.stringify(pins(kite))];
     for (const who of OTHERS) {
       as(who, 0);
       out.push(JSON.stringify(inbox(u(who))), await (await GET()).text(), await html(await Inbox()), await html(await Funding()));
       out.push(await html(await Board({ searchParams: Promise.resolve({}) })));
+      out.push(await html(await Ideas({ searchParams: Promise.resolve({}) })), await html(await Clubs()), JSON.stringify(await loadCheckins(kite)), JSON.stringify(jump(u(who), MARK.slice(0, 8))));
       for (const p of [kite, otter, reef]) out.push(await html(await Project({ params: Promise.resolve({ id: String(p) }) })));
       if (who === "admin") out.push(await html(await Admin()));
     }
@@ -308,7 +327,8 @@ test("every table, and every column about the person, has been decided", async (
   const { TABLES } = await import("../lib/db");
   const erased = ["users", "codes", "requests", "claims", "club_members", "identities", "notifications", "updates", "messages", "voice_calls", "call_signals", "shares", "push_subs", "blocks",
     "comments", "follows", "feedback", "login_codes", "trusted_devices", "project_seen", "review_invites", "evidence", "commissions", "commission_apps", "gifts", "activity", "proof_checks",
-    "team_messages", "team_reads", "team_pins", "team_tasks", "team_call_people", "team_signals", "team_reactions", "team_mentions", "team_prefs"];
+    "team_messages", "team_reads", "team_pins", "team_tasks", "team_call_people", "team_signals", "team_reactions", "team_mentions", "team_prefs",
+    "ideas", "idea_votes", "checkins", "plan_rsvps", "role_alerts"];
   // The team's and the community's records, and what credit and teammates' signed history are worked out from.
   const kept = ["projects", "members", "roles", "proofs", "milestones", "reviews", "allocations", "gone_votes", "vouches", "clubs", "club_plans", "calls", "applications", "grants", "grant_parts",
     "reports", "colleges", "audits", "revoked", "review_log", "project_skills", "member_skills", "role_skills", "live_checks", "commission_skills", "commission_milestones", "team_notes", "team_calls", "team_task_events"];
@@ -324,7 +344,7 @@ test("every table, and every column about the person, has been decided", async (
     sub: after.sub, name: "Deleted user", email: null, email_verified: 0, college_email: null, picture: null, branch: "", grad_year: null, about: "", skills: "", resume: null,
     github: "", linkedin: "", website: "", photo_key: null, photo_mime: null, anon: 0, anon_since: 0, alias: null, real_name: null, real_picture: null,
     admin: 0, super: 0, suspended: 1, deleted: 1, open_to_join: 0, email_notes: 0, follow_notes: 0, calls_on: 0, dm_from: "all", two_step: 1, stats_on: 1,
-    last_login_at: null, last_login_ua: "", inbox_prev: 0, inbox_read_at: 0, terms_at: null,
+    last_login_at: null, last_login_ua: "", inbox_prev: 0, inbox_read_at: 0, terms_at: null, role_alerts: 0, quiet_from: -1, quiet_to: -1, quiet_calls: 1,
   });
   assert.deepEqual({ ...after }, left);
   assert.match(after.sub, /^deleted:/);
@@ -345,6 +365,7 @@ test("nothing that is erased still points at the account", async () => {
   const by = (column: string, ...tables: string[]) => tables.map((table) => [table, `${column}=:id`]);
   const erased = [
     ...by("user_id", "identities", "codes", "login_codes", "trusted_devices", "push_subs", "activity", "project_seen", "team_reads", "follows", "club_members", "claims", "comments", "feedback", "shares", "notifications", "team_messages", "team_call_people"),
+    ...by("user_id", "ideas", "idea_votes", "checkins", "plan_rsvps", "role_alerts"),
     ...by("reviewer_id", "review_invites"), ...by("author_id", "notifications"), ...by("assignee_id", "team_tasks"), ...by("user_id", "blocks"), ...by("blocked_id", "blocks"),
     ["requests", "user_id=:id AND status='pending'"], ["commission_apps", "user_id=:id AND status='pending'"], ["commissions", "client_id=:id AND status='open'"],
     ["evidence", "user_id=:id AND status='pending'"], ["messages", "from_id=:id OR to_id=:id"], ["voice_calls", "caller_id=:id OR callee_id=:id"], ["team_signals", "from_id=:id OR to_id=:id"],
@@ -376,6 +397,8 @@ for (const oldRows of [false, true])
     if (oldRows) w.asOldRows();
     const gone = w.id.gone, before = w.rows();
     const theirMessages = new Set(w.all("SELECT id FROM team_messages WHERE user_id=?", gone).map((r) => r.id));
+    const theirIdeas = new Set(w.all("SELECT id FROM ideas WHERE user_id=?", gone).map((r) => r.id));
+    assert.ok(w.all("SELECT 1 FROM idea_votes WHERE user_id<>? AND idea_id IN (SELECT id FROM ideas WHERE user_id=?)", gone, gone).length, "someone wanted their idea");
     const mine: Record<string, (r: Record<string, unknown>) => boolean> = {
       users: (r) => r.id === gone,
       notifications: (r) => r.user_id === gone || String(r.text).includes(MARK),
@@ -391,6 +414,7 @@ for (const oldRows of [false, true])
       team_pins: (r) => theirMessages.has(r.message_id as number),
       team_tasks: (r) => r.assignee_id === gone,
       team_signals: (r) => r.from_id === gone || r.to_id === gone,
+      idea_votes: (r) => r.user_id === gone || theirIdeas.has(r.idea_id as number),
     };
     await w.remove();
     const after = w.rows(), wrong: string[] = [];

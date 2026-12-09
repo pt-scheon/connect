@@ -165,6 +165,29 @@ CREATE INDEX IF NOT EXISTS messages_to ON messages (to_id, id);
 CREATE INDEX IF NOT EXISTS comments_project ON comments (project_id);
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, seen);
 CREATE INDEX IF NOT EXISTS updates_project ON updates (project_id);
+-- Ideas (lib/ideas.ts): a problem someone at the college wants solved, before anyone has a team for it. Votes are one
+-- per person. project_id is the project started from it, and built_at when that project was first public. Ids are
+-- never reused (AUTOINCREMENT), so a project's idea_id can never come to mean a newer idea once its own is deleted.
+CREATE TABLE IF NOT EXISTS ideas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, college_id INTEGER NOT NULL, user_id INTEGER NOT NULL, title TEXT NOT NULL, about TEXT NOT NULL DEFAULT '',
+  skills TEXT NOT NULL DEFAULT '', project_id INTEGER, built_at INTEGER, hidden INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ideas_college ON ideas (college_id, hidden, created_at);
+CREATE TABLE IF NOT EXISTS idea_votes (idea_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (idea_id, user_id));
+CREATE INDEX IF NOT EXISTS idea_votes_user ON idea_votes (user_id);
+-- Weekly check-ins (lib/checkins.ts): what each teammate did, will do next and is stuck on, once per week (week = the
+-- Monday it starts, as days since 1970 in India time). Only the team reads them; others see counts.
+CREATE TABLE IF NOT EXISTS checkins (
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, week INTEGER NOT NULL, done TEXT NOT NULL DEFAULT '',
+  next TEXT NOT NULL DEFAULT '', stuck TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (project_id, user_id, week)
+);
+CREATE INDEX IF NOT EXISTS checkins_user ON checkins (user_id);
+-- Who is going to a club plan (lib/plans.ts).
+CREATE TABLE IF NOT EXISTS plan_rsvps (plan_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (plan_id, user_id));
+CREATE INDEX IF NOT EXISTS plan_rsvps_user ON plan_rsvps (user_id);
+-- Role alerts already sent (lib/rolealerts.ts): one per role per person, so editing a role never alerts twice.
+CREATE TABLE IF NOT EXISTS role_alerts (role_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (role_id, user_id));
+CREATE INDEX IF NOT EXISTS role_alerts_user ON role_alerts (user_id, created_at);
 `;
 
 /* Columns added after the first release. Safe to run on every start. */
@@ -278,6 +301,14 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   // A reported team chat message: only that message, as it was when reported (ids, not names), for the college admins.
   ["reports", "snapshot", "TEXT"],
   ["reports", "file_key", "TEXT"],
+  // Settings: an inbox note when a project opens a role that needs your skills (only while open to projects), and quiet
+  // hours for phone alerts, as hours of the day in India time (-1: off), with whether calls may still ring then.
+  ["users", "role_alerts", "INTEGER DEFAULT 1"],
+  ["users", "quiet_from", "INTEGER DEFAULT -1"],
+  ["users", "quiet_to", "INTEGER DEFAULT -1"],
+  ["users", "quiet_calls", "INTEGER DEFAULT 1"],
+  // The idea a project was started from (lib/ideas.ts), if any.
+  ["projects", "idea_id", "INTEGER"],
 ];
 
 function open() {

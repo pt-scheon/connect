@@ -1,14 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { all, get, now } from "@/lib/db";
-import { currentUser, requireMember, standings, skillScores } from "@/lib/auth";
+import { baseUrl, currentUser, requireMember, standings, skillScores } from "@/lib/auth";
+import { pulseOf } from "@/lib/checkins";
+import { ideaOfProject } from "@/lib/ideas";
 import { EMPTY, RULES, projectShares } from "@/lib/credit";
 import { timeAgo, updateLines } from "@/lib/notify";
 import { needsFor, rank, type Person } from "@/lib/relevance";
 import { confirmedSkills, label as skillLabel } from "@/lib/skills";
 import { skillsOf } from "@/app/ui";
 import * as A from "@/app/actions";
-import { JoinAsk, SplitForm } from "@/app/client";
+import { CopyText, JoinAsk, SplitForm } from "@/app/client";
 import { ProofCheck } from "./proof-check";
 import { teamPage, unreadTeam } from "@/lib/teamchat";
 import { callStatus } from "@/lib/teamspace";
@@ -54,6 +56,9 @@ export default async function Project({ params }: { params: Promise<{ id: string
   const shipped = p.status === "shipped";
 
   const roles = all("SELECT * FROM roles WHERE project_id=? AND open=1", id);
+  // Weekly check-ins, as counts: the words are the team's own (the Check-ins tab).
+  const pulse = pulseOf(id);
+  const idea = ideaOfProject(p);
   // For the lead: people who might fit each open role, best proof first.
   const invited = new Set<string>(lead ? all("SELECT user_id, text FROM notifications WHERE href=? AND text LIKE '%invited you%'", `/projects/${id}`)
     .map((nn) => `${nn.user_id}:${nn.text}`) : []);
@@ -139,6 +144,17 @@ export default async function Project({ params }: { params: Promise<{ id: string
             )}
             {followers > 0 && <span className="small muted">{followers} following</span>}</div>
           <p>{p.pitch}</p>
+          {(pulse.streak > 0 || pulse.checkedIn > 0) && (
+            <p className="pulse-line" title="Weekly check-ins from the team. Only the team reads them; this is the count.">
+              <span className="pulse-bars" aria-hidden="true">
+                {pulse.weeks.map((w) => <i key={w.week} className={w.week === pulse.week ? "is-now" : ""} style={{ ["--h" as string]: `${Math.round((w.n / Math.max(1, pulse.team, ...pulse.weeks.map((x) => x.n))) * 100)}%` }} />)}
+              </span>
+              <span>{pulse.checkedIn} of {pulse.team} checked in this week{pulse.streak > 1 ? ` · ${pulse.streak} weeks in a row` : ""}</span>
+            </p>
+          )}
+          {idea && (
+            <p className="small muted">Started from <Link href={`/ideas?q=${encodeURIComponent(idea.title.slice(0, 40))}#idea-${idea.id}`}>an idea</Link>{idea.byId === me.id ? " you posted" : ` by ${idea.by}`}: “{idea.title}”</p>
+          )}
           {lead && open && (
             <details className="small">
               <summary className="muted" style={{ cursor: "pointer" }}>Edit name and description</summary>
@@ -240,6 +256,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
                   <Link href={`/projects/${id}/chat`}>Chat{fresh > 0 && <span className="pill info">{fresh} new</span>}</Link>
                   <Link href={`/projects/${id}/notes`}>Notes <span className="muted">{pages}</span></Link>
                   <Link href={`/projects/${id}/tasks`}>Tasks <span className="muted">{openTasks} open</span></Link>
+                  <Link href={`/projects/${id}/checkins`}>Check-ins <span className="muted">{pulse.checkedIn} of {pulse.team} this week</span></Link>
                 </span>
                 {starred.length > 0 && (
                   <span className="row team-space-links">{starred.map((n) => <Link key={n.id} href={`/projects/${id}/notes/${n.id}`}>★ {n.icon} {n.title || "Untitled"}</Link>)}</span>
@@ -311,7 +328,7 @@ export default async function Project({ params }: { params: Promise<{ id: string
           {shipped && onTeam && pskills.length === 0 && <div className="note">This project shipped before Connect tracked skills. Add the skills it used (on the right), then tick what each teammate did, so it counts towards everyone&apos;s skill scores.</div>}
 
           {(roles.length > 0 || (lead && open)) && (
-            <div className="card">
+            <div className="card" id="roles">
               <h2>Open roles</h2>
               {roles.map((r) => (
                 <div key={r.id} className="row between">
@@ -402,6 +419,21 @@ export default async function Project({ params }: { params: Promise<{ id: string
             <F action={A.leaveProject} back={back} hidden={{ id }} confirm="Leave this project?"><button className="btn danger sm">Leave project{mine.stake ? ` · lose your ${mine.stake} stake` : ""}</button></F>
           )}
           {p.status !== "review" && proofCheck && <ProofCheck projectId={id} canRun judge={judge} />}
+
+          {onTeam && shipped && p.hidden === 0 && (() => {
+            // A README badge for the team: it links to the public page and says what the reviewers decided.
+            const site = baseUrl().replace(/\/+$/, "");
+            const md = `[![Shipped on Connect](${site}/api/badge/${id}.svg)](${site}/work/${id})`;
+            return (
+              <div className="card badge-card">
+                <span className="row between"><h2>README badge</h2><CopyText text={md} label="Copy Markdown" /></span>
+                <span className="small muted">Put it at the top of your repo&apos;s README. It links to the project&apos;s public page and keeps up with what reviewers decide.</span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/badge/${id}.svg`} alt="Shipped on Connect" height={20} className="badge-img" />
+                <code className="badge-md">{md}</code>
+              </div>
+            );
+          })()}
 
           <div className="card" id="questions">
             <h2>Questions</h2>

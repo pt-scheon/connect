@@ -6,6 +6,7 @@ import { timeAgo } from "@/lib/notify";
 import { mailReady } from "@/lib/mail";
 import { TRUST_DAYS, codeAddress, twoStepOn } from "@/lib/twostep";
 import { pushPublicKey } from "@/lib/push";
+import { hourName, inQuiet } from "@/lib/quiet";
 import { PushToggle } from "@/app/push-toggle";
 import { deleteAccount, saveSettings, signOutEverywhere } from "@/app/actions";
 import { setBlocked } from "@/app/chat-actions";
@@ -17,10 +18,14 @@ export const metadata = { title: "Settings" };
 
 const PROVIDERS: Record<string, string> = { google: "Google", linkedin: "LinkedIn", dev: "Sample sign-in" };
 
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+
 export default async function Settings() {
   const me = await requireUser();
   const member = isMember(me);
   const to = me.college_email || me.email;
+  // Quiet hours are on when both ends are set to different hours (inQuiet is false for any hour otherwise).
+  const quietOn = HOURS.some((h) => inQuiet(Number(me.quiet_from ?? -1), Number(me.quiet_to ?? -1), h));
   const blocked = all("SELECT u.id, u.name, u.picture FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? AND u.deleted=0 ORDER BY u.name", me.id);
   const ways = [...new Set(all("SELECT sub FROM identities WHERE user_id=?", me.id).map((r) => String(r.sub).split(":")[0]))].map((p) => PROVIDERS[p] ?? p);
   return (
@@ -75,6 +80,36 @@ export default async function Settings() {
           <input type="checkbox" name="follow_notes" id="follow_notes" defaultChecked={me.follow_notes !== 0} />
           <span><b>Tell me about projects I follow</b><br />
             <small className="muted">Their milestones, posts and review results reach your inbox. Turn this off to keep following quietly.</small></span>
+        </label>
+
+        {me.role === "student" && (
+          <label className="check">
+            <input type="checkbox" name="role_alerts" id="role_alerts" defaultChecked={me.role_alerts !== 0} />
+            <span><b>Tell me when a project needs my skills</b><br />
+              <small className="muted">When a project at your college opens a role that fits the skills on your profile, while you are open to joining one (below). At most three a day.</small></span>
+          </label>
+        )}
+
+        <span className="label set-gap" id="quiet">Quiet hours</span>
+        <div className="quiet-hours">
+          <label className="field"><span>From</span>
+            <select name="quiet_from" id="quiet_from" defaultValue={String(me.quiet_from ?? -1)}>
+              <option value="-1">Off</option>
+              {HOURS.map((h) => <option key={h} value={h}>{hourName(h)}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>To</span>
+            <select name="quiet_to" id="quiet_to" defaultValue={String(me.quiet_to ?? -1)}>
+              <option value="-1">Off</option>
+              {HOURS.map((h) => <option key={h} value={h}>{hourName(h)}</option>)}
+            </select>
+          </label>
+        </div>
+        <small className="muted">{quietOn ? `Phone and laptop alerts stay silent from ${hourName(me.quiet_from)} to ${hourName(me.quiet_to)}, India time.` : "Pick a start and an end, such as 11 pm and 7 am, and phone and laptop alerts stay silent in between."} Everything still reaches your inbox and messages.</small>
+        <label className="check">
+          <input type="checkbox" name="quiet_calls" id="quiet_calls" defaultChecked={me.quiet_calls !== 0} />
+          <span><b>Let calls ring during quiet hours</b><br />
+            <small className="muted">A call to you or your team still rings. Everything else stays silent.</small></span>
         </label>
 
         <span className="label set-gap" id="privacy">Who can reach you</span>

@@ -7,6 +7,9 @@ import { CLUB, isLead, manages, seesClub } from "@/lib/clubs";
 import * as A from "@/app/actions";
 import { F, Pill, Who } from "@/app/ui";
 import { DeleteClub } from "./delete-club";
+import { goingTo } from "@/lib/plans";
+import { PlanGoing } from "../going";
+import "../plans.css";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const me = await currentUser();
@@ -34,6 +37,7 @@ export default async function Club({ params }: { params: Promise<{ id: string }>
   const mine = rows.find((r) => r.id === me.id);
   const plans = all("SELECT * FROM club_plans WHERE club_id=? ORDER BY day, id", id);
   const upcoming = plans.filter((p) => p.day >= now() - 86400), past = plans.filter((p) => p.day < now() - 86400).reverse().slice(0, 5);
+  const going = goingTo(upcoming.map((p) => p.id), me.id);
   const S2 = S;
   const earned = members.reduce((n, u) => n + ((S2.get(u.id) ?? EMPTY).earned || 0), 0);
   const canAdd = boss && active ? all("SELECT id, name FROM users WHERE college_id=? AND verified=1 AND deleted=0 AND suspended=0 AND role='student' AND id NOT IN (SELECT user_id FROM club_members WHERE club_id=?) ORDER BY name", me.college_id, id) : [];
@@ -105,7 +109,8 @@ export default async function Club({ params }: { params: Promise<{ id: string }>
                   <b>{p.title}</b>
                   <span className="small muted">{weekday(p.day)}{p.place ? ` · ${p.place}` : ""}</span>
                   {p.about && <span className="small">{p.about}</span>}
-                  {boss && <F action={A.removeClubPlan} back={back} hidden={{ club: id, plan: p.id }} confirm={`Remove "${p.title}"?`}><button className="linkbtn small plan-remove">Remove</button></F>}
+                  {c.status === "active" && <PlanGoing plan={p.id} title={p.title} going={going.get(p.id)!} me={{ id: me.id, name: me.name, picture: me.picture ?? null }} />}
+                  {boss && <F action={A.removeClubPlan} back={back} hidden={{ club: id, plan: p.id }} confirm={`Remove "${p.title}"?${(going.get(p.id)?.n ?? 0) > 0 ? " Everyone going is told." : ""}`}><button className="linkbtn small plan-remove">Remove</button></F>}
                 </span>
               </div>
             ))}

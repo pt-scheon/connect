@@ -59,9 +59,10 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    // Chat attachments set their own, stricter headers in app/api/files/[key]/route.ts.
+    // Chat attachments and README badges set their own, stricter headers (app/api/files/[key]/route.ts,
+    // app/api/badge/[id]/route.ts).
     return [
-      { source: "/((?!api/files/).*)", headers: security },
+      { source: "/((?!api/files/|api/badge/).*)", headers: security },
       // The service worker must always be fetched fresh so fixes reach everyone.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
     ];

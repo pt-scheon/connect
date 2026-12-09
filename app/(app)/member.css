@@ -81,3 +81,6 @@ html main.wrap:has(.team-space),html main.wrap:has(.dm),html main.wrap:has(.team
   html main .card.invite{background:#fff}
   html .member-note{display:none}
 }
+
+/* settings: quiet hours, two hours side by side */
+html main .quiet-hours{display:grid;grid-template-columns:repeat(2,minmax(0,190px));gap:12px}
